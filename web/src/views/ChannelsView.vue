@@ -4,7 +4,8 @@
     <div v-if="loading" class="card muted">加载中…</div>
     <div v-else-if="!channels.length" class="empty card"><div class="empty-icon"><AppIcon name="bell" :size="30" /></div><h3>还没有通知渠道</h3><p>添加邮箱、钉钉群机器人或飞书群机器人，到点才会收到提醒。</p><button class="btn btn-primary" style="margin-top:12px" @click="openAdd">添加渠道</button></div>
     <div v-else class="list">
-      <article v-for="ch in channels" :key="ch.id" class="card ch-card">
+      <article v-for="(ch, i) in channels" :key="ch.id" class="card ch-card">
+        <span class="row-index">{{ i + 1 }}</span>
         <div class="ch-main">
           <div class="type-dot"><AppIcon :name="ch.type === 'email' ? 'bell' : 'members'" :size="18" /></div>
           <div class="ch-body"><div class="ch-title-row"><b>{{ ch.name }}</b><span class="badge" :class="ch.status === 'active' ? 'done' : 'missed'">{{ ch.status === 'active' ? '已启用' : '异常' }}</span></div><div class="tiny muted" style="margin-top:2px;overflow-wrap:anywhere">{{ typeLabel(ch.type) }} · {{ ch.target_masked }}</div><div v-if="ch.keyword_set" class="tiny muted" style="margin-top:2px">已启用「自定义关键词」校验（关键词随消息发送、不在正文显示）</div><div v-if="ch.last_error_code" class="tiny" style="color:var(--mc-danger);margin-top:2px">{{ ch.last_error_code }}</div></div>

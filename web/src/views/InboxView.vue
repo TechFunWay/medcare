@@ -7,7 +7,8 @@
       <div v-if="tab === 'notes'">
         <div v-if="!notes.length" class="empty card"><div class="empty-icon"><AppIcon name="bell" :size="30" /></div><h3>这里很安静</h3><p>到点提醒、逾期提醒和每日总结会出现在这里。</p></div>
         <div v-else class="list">
-          <article v-for="n in notes" :key="n.id" class="event-card" :style="!n.read_at ? 'border-color:var(--mc-primary-soft)' : ''" @click="read(n)">
+          <article v-for="(n, i) in notes" :key="n.id" class="event-card" :style="!n.read_at ? 'border-color:var(--mc-primary-soft)' : ''" @click="read(n)">
+            <span class="row-index">{{ i + 1 }}</span>
             <div class="type-dot"><AppIcon name="bell" :size="18" /></div>
             <div class="event-main"><div class="event-title-row"><span class="event-title">{{ n.title }}</span><span v-if="!n.read_at" class="badge done">未读</span></div><div class="event-meta" style="overflow-wrap:anywhere">{{ n.body }}</div><div class="tiny muted" style="margin-top:3px">{{ n.book_name }} · {{ formatDate(n.created_at) }}</div></div>
           </article>
@@ -16,8 +17,8 @@
       <div v-else>
         <div v-if="!deliveries.length" class="card muted">暂无投递记录</div>
         <div v-else class="list">
-          <div v-for="d in deliveries" :key="d.id" class="card delivery-card">
-            <div class="delivery-head"><b>{{ channelLabel(d.channel_type) }}</b><span class="badge" :class="d.status === 'sent' ? 'done' : d.status === 'failed' ? 'missed' : 'pending'">{{ statusLabel(d.status) }}</span><span class="tiny muted delivery-time">{{ formatDate(d.run_at) }}</span></div>
+          <div v-for="(d, i) in deliveries" :key="d.id" class="card delivery-card">
+            <div class="delivery-head"><span class="row-index">{{ i + 1 }}</span><b>{{ channelLabel(d.channel_type) }}</b><span class="badge" :class="d.status === 'sent' ? 'done' : d.status === 'failed' ? 'missed' : 'pending'">{{ statusLabel(d.status) }}</span><span class="tiny muted delivery-time">{{ formatDate(d.run_at) }}</span></div>
             <div class="tiny muted" style="margin-top:3px">{{ d.book_name }} · {{ kindLabel(d.kind) }} · 尝试 {{ d.attempts }} 次</div>
             <div v-if="d.last_error" class="tiny delivery-error">{{ d.last_error }}</div>
             <button v-if="d.status === 'failed'" class="btn btn-outline btn-xs" style="margin-top:6px" @click="retry(d)">重试</button>

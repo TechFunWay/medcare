@@ -18,7 +18,7 @@
     <div v-else class="list">
       <router-link v-for="p in plans" :key="p.id" :to="'/plans/' + p.id" class="card plan-row">
         <div class="plan-body">
-          <div class="plan-title"><b>{{ p.title || '用药计划' }}</b><span class="badge" :class="planStatusBadge(p.status)">{{ planStatusLabel(p.status) }}</span></div>
+          <div class="plan-title"><b>{{ p.title || '用药计划' }}</b><span class="badge" :class="planDisplayBadge(p)">{{ planDisplayLabel(p) }}</span></div>
           <div class="tiny muted plan-meta">
             <span>{{ p.dose_amount }} {{ p.dose_unit }}</span><span class="dot">·</span>
             <span>{{ frequencyLabel(p) }}</span>
@@ -40,7 +40,7 @@ import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from './AppIcon.vue'
 import { planApi, type Plan } from '../api/medcare'
-import { frequencyLabel, planProgressText, planStatusBadge, planStatusLabel } from '../utils/plan'
+import { frequencyLabel, planDisplayBadge, planDisplayLabel, planProgressText } from '../utils/plan'
 import { useBookStore } from '../stores/book'
 import { useUIStore } from '../stores/ui'
 

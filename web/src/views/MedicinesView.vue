@@ -46,7 +46,8 @@
       <button v-if="book.canMedicineCreate" class="btn btn-primary" style="margin-top:12px" @click="showAdd = true">添加药品</button>
     </div>
     <div v-else class="list">
-      <article v-for="m in shownItems" :key="m.id" class="card med-card" @click="router.push('/medicines/' + m.id)">
+      <article v-for="(m, i) in shownItems" :key="m.id" class="card med-card" @click="router.push('/medicines/' + m.id)">
+        <span class="row-index">{{ i + 1 }}</span>
         <div v-if="m.cover_image_id && coverThumbs[m.id]" class="med-cover"><img :src="coverThumbs[m.id]" :alt="m.name" loading="lazy" /></div>
         <div v-else class="type-dot" :class="m.category"><AppIcon :name="m.category === 'injection' ? 'pill' : m.category === 'infusion' ? 'location' : 'pill'" :size="18" /></div>
         <div class="med-body">

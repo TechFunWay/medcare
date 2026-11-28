@@ -65,8 +65,8 @@
           <div class="section-head"><h2>批次</h2><span class="tiny muted">{{ batches.length }} 个</span></div>
           <div v-if="!batches.length" class="card muted">暂无批次</div>
           <div v-else class="list">
-            <div v-for="b in batches" :key="b.id" class="card batch-card">
-              <div class="batch-head"><b>{{ b.batch_no || '无批号' }}</b><span class="badge" :class="b.quantity_remaining <= 0 ? 'pending' : 'done'">{{ b.quantity_remaining }} / {{ b.quantity_initial }} {{ medicine.unit }}</span></div>
+            <div v-for="(b, i) in batches" :key="b.id" class="card batch-card">
+              <div class="batch-head"><span class="row-index">{{ i + 1 }}</span><b>{{ b.batch_no || '无批号' }}</b><span class="badge" :class="b.quantity_remaining <= 0 ? 'pending' : 'done'">{{ b.quantity_remaining }} / {{ b.quantity_initial }} {{ medicine.unit }}</span></div>
               <div class="tiny muted" style="margin-top:3px">有效期 {{ b.expiry_date || '未设置' }} · 入库 {{ formatDate(b.received_at) }}</div>
               <button v-if="b.editable && book.canMedicineEdit" type="button" class="btn btn-ghost btn-xs" style="margin-top:6px" @click="openEditBatch(b.id)"><AppIcon name="edit" :size="14" />修改入库</button>
             </div>
@@ -87,9 +87,9 @@
         </div>
         <div v-if="!movements.length" class="card muted">暂无出入库记录</div>
         <div v-else class="list">
-          <div v-for="m in movements" :key="m.id" class="card move-card">
+          <div v-for="(m, i) in movements" :key="m.id" class="card move-card">
             <div class="move-body">
-              <div class="move-title"><span class="badge" :class="movementBadge(m.type)">{{ movementTypeLabel(m.type) }}</span><b v-if="m.entry_source || m.channel" class="tiny muted">{{ entrySourceLabel(m.entry_source) }}<template v-if="m.type === 'in'"> · {{ channelLabel(m.channel) }}</template></b></div>
+              <div class="move-title"><span class="row-index">{{ i + 1 }}</span><span class="badge" :class="movementBadge(m.type)">{{ movementTypeLabel(m.type) }}</span><b v-if="m.entry_source || m.channel" class="tiny muted">{{ entrySourceLabel(m.entry_source) }}<template v-if="m.type === 'in'"> · {{ channelLabel(m.channel) }}</template></b></div>
               <div class="tiny muted" style="margin-top:2px">{{ formatDate(m.created_at) }}<template v-if="m.reason"> · {{ m.reason }}</template></div>
             </div>
             <div style="display:flex;align-items:center;gap:8px">

@@ -12,6 +12,7 @@ import (
 // medicineAggregates 是一页药品共享的派生数据快照，键为药品 ID 或用户 ID。
 type medicineAggregates struct {
     activePlans    map[uint]int64
+    supply         map[uint]medicineSupply
     nearestExpiry  map[uint]string
     expiredBatches map[uint]int64
     userNames      map[uint]string
@@ -95,10 +96,11 @@ func userNamesByID(db *gorm.DB, userIDs []uint) (map[uint]string, error) {
     return names, nil
 }
 
-// loadMedicineAggregates 用三次查询取回一页药品的全部派生数据。
+// loadMedicineAggregates 用四次查询取回一页药品的全部派生数据。
 func loadMedicineAggregates(db *gorm.DB, bookID uint, meds []Medicine, today string) (medicineAggregates, error) {
     agg := medicineAggregates{
         activePlans:    map[uint]int64{},
+        supply:         map[uint]medicineSupply{},
         nearestExpiry:  map[uint]string{},
         expiredBatches: map[uint]int64{},
         userNames:      map[uint]string{},
@@ -120,11 +122,15 @@ func loadMedicineAggregates(db *gorm.DB, bookID uint, meds []Medicine, today str
     if err != nil {
         return agg, err
     }
+    supply, err := medicineSupplyStats(db, bookID, meds, today)
+    if err != nil {
+        return agg, err
+    }
     names, err := userNamesByID(db, userIDs)
     if err != nil {
         return agg, err
     }
-    agg.nearestExpiry, agg.expiredBatches, agg.activePlans, agg.userNames = nearest, expired, plans, names
+    agg.nearestExpiry, agg.expiredBatches, agg.activePlans, agg.supply, agg.userNames = nearest, expired, plans, supply, names
     return agg, nil
 }
 
@@ -154,6 +160,7 @@ func buildMedicineDTO(m Medicine, today string, agg medicineAggregates) Medicine
         Manufacturer: m.Manufacturer, Color: m.Color, CoverImageID: m.CoverImageID, Notes: m.Notes, StockQuantity: m.StockQuantity,
         LowStockThreshold: m.LowStockThreshold, LowStockNotifyEnabled: !m.LowStockNotifyDisabled, ExpiryWarnDays: m.ExpiryWarnDays, UnitPrice: m.UnitPrice,
         StockStatus: stockStatusOf(m, today, agg.expiredBatches[m.ID], nearest), NearestExpiry: nearest,
+        DailyUse: agg.supply[m.ID].DailyUse, SevenDayUse: agg.supply[m.ID].SevenDayUse, SupplyDays: agg.supply[m.ID].DaysLeft,
         ActivePlanCount: agg.activePlans[m.ID], ArchivedAt: m.ArchivedAt, Version: m.Version,
         CreatedByName: agg.userNames[m.CreatedBy], UpdatedByName: agg.userNames[m.UpdatedBy],
         CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,

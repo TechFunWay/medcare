@@ -41,18 +41,20 @@
         <div class="field-row"><div class="field"><label>医院</label><input v-model="draft.hospital" class="input" /></div><div class="field"><label>医生</label><input v-model="draft.doctor" class="input" /></div></div>
         <div class="field-row"><div class="field"><label>处方日期</label><DateField v-model="draft.prescription_date" placeholder="选择日期" /></div><div class="field"><label>开始日期</label><DateField v-model="startDate" placeholder="选择日期" /></div></div>
       </div>
-      <p class="tiny muted" style="margin:8px 2px 0;line-height:1.6">{{ archiveOnly ? '同名药品会自动匹配到已有档案，不会重复建档；也可在条目里改选「匹配已有药品」。' : '同名药品会自动合并到已有档案补库存，不会重复建档；也可在条目里改选「匹配已有药品」。' }}</p>
+      <p class="tiny muted" style="margin:8px 2px 0;line-height:1.6">{{ archiveOnly ? '同名或近似名（忽略括号、规格差异）的药品会自动预选已有档案，不会重复建档；可在条目里改选「匹配已有药品」。' : '同名或近似名（忽略括号、规格差异）的药品会自动预选已有档案并合并补库存；可在条目里改选「匹配已有药品」。' }}</p>
       <div v-if="stockOnly && !archiveOnly" class="batch-bar">
         <span class="tiny muted">同批次入库？</span>
         <button type="button" class="btn btn-outline btn-xs" @click="showBatchTime = true">批量设置入库时间</button>
       </div>
       <div class="list" style="margin-top:12px">
         <article v-for="(item, index) in draft.items" :key="index" :id="'draft-item-' + index" class="card" :style="(item.errName || item.errUnit) ? 'border-color:var(--mc-danger);border-width:2px' : (item.needs_review ? 'border-color:var(--mc-warning)' : '')">
-          <div class="draft-head"><b>{{ item.raw_name || item.name || '（未命名条目）' }}</b><span v-if="item.errName || item.errUnit" class="badge missed">缺必填</span><span v-else-if="item.needs_review" class="badge warn">请核对</span><button class="icon-btn draft-del" @click="removeItem(index)"><AppIcon name="trash" :size="16" /></button></div>
+          <div class="draft-head"><span class="row-index">{{ index + 1 }}</span><b>{{ item.raw_name || item.name || '（未命名条目）' }}</b><span v-if="item.errName || item.errUnit" class="badge missed">缺必填</span><span v-else-if="item.needs_review" class="badge warn">请核对</span><button class="icon-btn draft-del" @click="removeItem(index)"><AppIcon name="trash" :size="16" /></button></div>
           <div v-if="item.errName || item.errUnit" class="tiny" style="color:var(--mc-danger);margin:2px 0 8px">第 {{ index + 1 }} 条：{{ item.errName ? '药品名称为空' : '' }}{{ item.errName && item.errUnit ? '、' : '' }}{{ item.errUnit ? '单位为空' : '' }}，请补全或删除这一条</div>
           <div class="field"><label>药品名称</label><input v-model="item.name" class="input" :style="item.errName ? 'border-color:var(--mc-danger)' : ''" /></div>
           <!-- 数量属于出入库，只在「确认后要入库」的场景出现；只建档时只维护规格与单位。 -->
-          <div v-if="stockOnly && !archiveOnly" class="field-row"><div class="field"><label>入库数量</label><input v-model.number="item.quantity" type="number" min="0" step="0.01" class="input" /></div><div class="field"><label>单位</label><input v-model="item.dose_unit" class="input" :style="item.errUnit ? 'border-color:var(--mc-danger)' : ''" placeholder="盒 / 支 / 瓶" /></div></div>
+          <div v-if="stockOnly && !archiveOnly" class="field-row"><div class="field"><label>入库数量</label><input v-model.number="item.quantity" type="number" min="0" step="0.01" class="input" /></div><div class="field"><label>单位</label><SheetSelect v-model="item.dose_unit" placeholder="单位" :options="stockUnitOptions(item)" searchable allow-custom custom-label="没有合适的单位？自己填" :style="item.errUnit ? 'border-color:var(--mc-danger)' : ''" /></div></div>
+          <p v-if="item.qtyNote" class="tiny" style="margin:-4px 0 8px;color:var(--mc-primary-strong)">{{ item.qtyNote }}</p>
+          <p v-if="item.qtyWarn" class="tiny" style="margin:-4px 0 8px;color:var(--mc-danger)">{{ item.qtyWarn }}</p>
           <div v-if="stockOnly && !archiveOnly" class="field-row"><div class="field"><label>批次日期</label><DateField v-model="item.receivedDate" placeholder="入库日期" /></div><div class="field"><label>批次时间（时:分:秒）</label><TimeField v-model="item.receivedTime" placeholder="时间" with-seconds /></div></div>
           <!-- 只建档：字段与「药品 → 添加」表单一致，规格/剂型/单位都是下拉（可搜索、可自填）。 -->
           <template v-else-if="archiveOnly">
@@ -70,7 +72,7 @@
             </div>
             <div class="field"><label>临期预警天数</label><input v-model.number="item.expiry_warn_days" type="number" min="1" class="input" /></div>
           </template>
-          <div v-else class="field-row"><div class="field"><label>剂量</label><input v-model.number="item.dose_amount" type="number" min="0.01" step="0.01" class="input" /></div><div class="field"><label>单位</label><input v-model="item.dose_unit" class="input" :style="item.errUnit ? 'border-color:var(--mc-danger)' : ''" /></div></div>
+          <div v-else class="field-row"><div class="field"><label>剂量</label><input v-model.number="item.dose_amount" type="number" min="0.01" step="0.01" class="input" /></div><div class="field"><label>单位</label><SheetSelect v-model="item.dose_unit" placeholder="单位" :options="stockUnitOptions(item)" searchable allow-custom custom-label="没有合适的单位？自己填" :style="item.errUnit ? 'border-color:var(--mc-danger)' : ''" /></div></div>
           <div v-if="!noPlan" class="field-row"><div class="field"><label>频率</label><SheetSelect v-model="item.frequency_type" placeholder="频率" :options="frequencyOptions" /></div><div class="field" v-if="item.frequency_type !== 'custom_dates'"><label>疗程天数</label><input v-model.number="item.duration_days" type="number" min="1" class="input" /></div></div>
           <!-- 指定日期：有的药只在某几天用（如 21、23、25、27 日） -->
           <div v-if="!noPlan && item.frequency_type === 'custom_dates'" class="field">
@@ -85,7 +87,7 @@
           </div>
           <div v-if="!noPlan && item.frequency_type !== 'interval_hours'" class="field"><label>时间（逗号分隔，24 小时制）</label><input v-model="item.timesText" class="input" placeholder="08:00, 20:00" /></div>
           <div class="field-row" v-if="!noPlan && item.frequency_type === 'every_n_days'"><div class="field"><label>间隔天数</label><input v-model.number="item.interval_days" type="number" min="1" class="input" /></div></div>
-          <div class="field"><label>匹配已有药品</label><SheetSelect v-model="item.medicineMode" placeholder="新建药品" :options="medicineModeOptions(item)" searchable /></div>
+          <div class="field"><label>匹配已有药品</label><SheetSelect :model-value="item.medicineMode" placeholder="新建药品" :options="medicineModeOptions(item)" searchable @update:model-value="(v: string | number) => setMedicineMode(item, String(v))" /><p v-if="item.matchWhy" class="tiny" style="margin:4px 0 0;color:var(--mc-primary-strong)">匹配依据：{{ item.matchWhy }}，单位已同步为该药的库存单位</p></div>
           <div v-if="draft.doc_type === 'receipt' && !archiveOnly" class="tiny muted" style="margin-top:-6px;margin-bottom:8px">单价 {{ item.unit_price || 0 }} 元 · 金额 {{ item.amount || 0 }} 元（来自收费单）</div>
           <div v-if="archiveOnly" class="field"><label>备注</label><textarea v-model="item.instructions" class="textarea" /></div>
           <div v-else class="field"><label>用法备注</label><input v-model="item.instructions" class="input" /></div>
@@ -126,7 +128,8 @@
       </div>
       <div v-if="!filteredHistory.length" class="card muted">{{ history.length ? '没有符合筛选条件的记录' : '还没有识别记录' }}</div>
       <div v-else class="list">
-        <div v-for="h in filteredHistory" :key="h.id" class="card history-card" @click="openHistory(h)">
+        <div v-for="(h, i) in filteredHistory" :key="h.id" class="card history-card" @click="openHistory(h)">
+          <span class="row-index">{{ i + 1 }}</span>
           <div class="type-dot"><AppIcon name="prescription" :size="18" /></div>
           <div class="history-body"><div class="history-title">{{ historyTitle(h) }} · {{ h.item_count }} 项<span class="badge" :class="intentBadge(h)">{{ intentLabel(h) }}</span></div><div class="tiny muted">识别时间 {{ formatDateTime(h.created_at, true) }} · {{ statusLabel(h.status) }} · {{ sourceLabel(h) }}<template v-if="tokenLabel(h)"> · {{ tokenLabel(h) }}</template><template v-if="h.status === 'recognizing'"> · 已等 {{ elapsedLabel(h) }}</template></div>
             <div v-if="h.status === 'failed' && h.error_message" class="tiny" style="color:var(--mc-danger);margin-top:2px">{{ h.error_message }}</div></div>
@@ -147,6 +150,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import SheetSelect from '../components/SheetSelect.vue'
 import { fixUnit, formOptions, specOptions, unitOptions } from '../utils/medicineMeta'
+import { convertPackQuantity, matchMedicineCandidates } from '../utils/medicineMatch'
 import DateField from '../components/DateField.vue'
 import TimeField from '../components/TimeField.vue'
 import { medicineApi, prescriptionApi, type Medicine, type PrescriptionDraft } from '../api/medcare'
@@ -276,11 +280,79 @@ function addCustomDate(item: any) {
   if (!item.customDates) item.customDates = []
   item.customDates.push('')
 }
+// 识别核对的候选匹配：同名 / 别名 / 去括号去规格 / 包含关系（与后端 medicine_match.go 同口径）。
+// 唯一高可信候选默认选中「使用已有」并把单位同步成该药的库存单位；拿不准就保持新建。
+// 单位从「盒」切到「粒」这类差异时，数量按规格同步换算（2 盒 × 24粒/盒 → 48）。
+function applyMatchSuggestions() {
+  for (const raw of draft.value?.items || []) {
+    const item = raw as any
+    // 记住单据原始数量与单位，换算永远基于这份底稿，切换匹配药品时可反复重算。
+    item.baseQuantity = Number(item.quantity) || 0
+    item.baseOuter = String(item.quantity_unit || '')
+    item.dose_unit = fixUnit(String(item.dose_unit || item.unit || ''), item.form, item.category || item.route, item.spec)
+    item.baseInner = String(item.dose_unit || '')
+    const cands = matchMedicineCandidates(String(item.name || item.raw_name || ''), String(item.spec || ''), medicines.value)
+    item.matchCands = cands
+    const top = cands[0]
+    const confident = top && (top.score >= 90 || (top.score >= 85 && (cands.length === 1 || cands[1].score < top.score)))
+    if (confident) {
+      item.medicineMode = 'id:' + top.med.id
+      item.matchWhy = top.why
+      applyUnitSync(item, top.med.unit)
+    } else {
+      item.medicineMode = 'new'
+      item.matchWhy = ''
+      applyUnitSync(item)
+    }
+  }
+}
+// 按目标库存单位重算数量：能解析每盒含量就换算并说明，解析不出就原样保留并提示人工核对。
+function applyUnitSync(item: any, inner?: string) {
+  const target = String(inner || item.baseInner || '')
+  const r = convertPackQuantity(Number(item.baseQuantity) || 0, item.baseOuter, target, String(item.spec || ''), String(item.package_spec || ''))
+  item.quantity = r.quantity
+  item.qtyNote = r.note
+  item.qtyWarn = r.warn
+  if (target) item.dose_unit = target
+}
+function setMedicineMode(item: any, v: string) {
+  item.medicineMode = v
+  item.matchWhy = ''
+  if (v.startsWith('id:')) {
+    const m = medicines.value.find((x) => x.id === Number(v.slice(3)))
+    // 匹配到已有药品：单位与数量跟随该药的库存单位（用户仍可再改）。
+    if (m?.unit) applyUnitSync(item, m.unit)
+    const hit = (item.matchCands || []).find((c: any) => c.med.id === m?.id)
+    if (hit) item.matchWhy = hit.why
+  } else {
+    applyUnitSync(item)
+  }
+}
 function medicineModeOptions(item: any) {
-  return [
-    { value: 'new', label: '新建药品「' + (item.name || item.raw_name || '') + '」' },
-    ...medicines.value.map((m) => ({ value: 'id:' + m.id, label: '使用已有：' + m.name + ' · ' + (m.spec || m.unit) })),
-  ]
+  const opts = [{ value: 'new', label: '新建药品「' + (item.name || item.raw_name || '') + '」' }]
+  const seen = new Set<number>()
+  for (const c of (item.matchCands || []) as any[]) {
+    seen.add(c.med.id)
+    opts.push({ value: 'id:' + c.med.id, label: '使用已有：' + c.med.name + ' · ' + (c.med.spec || c.med.unit) + '（' + c.why + '）' })
+  }
+  for (const m of medicines.value) {
+    if (!seen.has(m.id)) opts.push({ value: 'id:' + m.id, label: '使用已有：' + m.name + ' · ' + (m.spec || m.unit) })
+  }
+  return opts
+}
+// 单位下拉：选中已有药品时其库存单位排最前，其后是药品字典与常用单位，再并入库内出现过的单位；仍可自填。
+function stockUnitOptions(item: any) {
+  const opts: { value: string; label: string }[] = []
+  const push = (v?: string) => {
+    const s = String(v || '').trim()
+    if (s && !opts.some((o) => o.value === s)) opts.push({ value: s, label: s })
+  }
+  if (String(item.medicineMode || '').startsWith('id:')) {
+    push(medicines.value.find((m) => m.id === Number(String(item.medicineMode).slice(3)))?.unit)
+  }
+  for (const o of unitOptions()) push(String(o.value))
+  for (const m of medicines.value) push(m.unit)
+  return opts
 }
 function pickFile() { fileInput.value?.click() }
 import { formatDate, formatDateTime } from '../utils/date'
@@ -348,6 +420,7 @@ async function onFile(e: Event) {
       ;(item as any).customDates = ((item as any).custom_schedule || []).map((d: any) => d.date).filter(Boolean)
       ;(item as any).duration_days = item.duration_days || 7
     }
+    applyMatchSuggestions()
     await loadHistory()
     ui.showToast('识别完成，请核对')
   } catch (e: any) {
@@ -531,6 +604,7 @@ async function openHistory(h: any) {
       ;(item as any).dose_unit = fixUnit(item.dose_unit, item.form, item.category, item.spec)
     }
     draft.value = draftData
+    applyMatchSuggestions()
     importId.value = h.id
     startDate.value = draftData.prescription_date || localDate()
     error.value = ''
@@ -561,7 +635,7 @@ async function retry(h: any) {
     recognizing.value = true
     const draftData = await pollImport(h.id)
     recognizing.value = false
-    if (draftData) { draft.value = draftData; importId.value = h.id; startDate.value = draftData.prescription_date || localDate(); ui.showToast('识别完成，请核对') }
+    if (draftData) { draft.value = draftData; applyMatchSuggestions(); importId.value = h.id; startDate.value = draftData.prescription_date || localDate(); ui.showToast('识别完成，请核对') }
     await loadHistory()
   } catch (e: any) {
     recognizing.value = false

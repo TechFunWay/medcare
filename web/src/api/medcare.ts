@@ -61,6 +61,9 @@ export interface Medicine {
   cover_image_id?: number
   notes?: string
   stock_quantity: number
+  daily_use?: number
+  seven_day_use?: number
+  supply_days?: number
   low_stock_threshold: number
   low_stock_notify_enabled?: boolean
   expiry_warn_days: number
@@ -131,6 +134,9 @@ export interface DoseEvent {
   medicine_id: number
   medicine_name: string
   medicine_missing?: boolean
+  medicine_category?: string
+  stock_quantity?: number
+  stock_unit?: string
   plan_title?: string
   type: string
   dose_amount: number
@@ -197,6 +203,14 @@ export interface PrescriptionDraftItem {
   createPlan?: boolean
   timesText?: string
   medicineMode?: string
+  /** 单据「数量」列的单位（2 盒 → 盒）；与库存单位不一致时核对页自动换算 */
+  quantity_unit?: string
+  /** 核对页扩展：自动匹配依据说明与候选列表（matchMedicineCandidates 结果） */
+  matchWhy?: string
+  matchCands?: { med: Medicine; score: number; why: string }[]
+  /** 核对页扩展：数量换算说明与人工核对警告 */
+  qtyNote?: string
+  qtyWarn?: string
   category?: string
   unit?: string
   package_spec?: string

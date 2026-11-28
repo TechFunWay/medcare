@@ -66,7 +66,8 @@ const cells = computed(() => {
     out.push({ key: 'c' + d, day: d, date, inMonth: true })
   }
   while (out.length % 7 !== 0) {
-    const date = addDays(first, out.length - offset + 1)
+    // 下一个格子的日期 = 本月 1 号 + (格子序号 - 前置空格数) 天，此前多加 1 天导致跨年月尾部跳日。
+    const date = addDays(first, out.length - offset)
     out.push({ key: 'n' + out.length, day: Number(date.slice(8)), date, inMonth: false })
   }
   return out

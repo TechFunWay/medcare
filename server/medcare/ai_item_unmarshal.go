@@ -26,6 +26,7 @@ type prescriptionItemRaw struct {
     IntervalHours     flexInt        `json:"interval_hours"`
     DurationDays      flexInt        `json:"duration_days"`
     Quantity          flexFloat      `json:"quantity"`
+    QuantityUnit      flexString     `json:"quantity_unit"`
     UnitPrice         flexFloat      `json:"unit_price"`
     Amount            flexFloat      `json:"amount"`
     Instructions      flexString     `json:"instructions"`
@@ -72,6 +73,7 @@ func (it *prescriptionItem) UnmarshalJSON(data []byte) error {
         IntervalHours:     int(raw.IntervalHours),
         DurationDays:      int(raw.DurationDays),
         Quantity:          float64(raw.Quantity),
+        QuantityUnit:      strings.TrimSpace(string(raw.QuantityUnit)),
         UnitPrice:         float64(raw.UnitPrice),
         Amount:            float64(raw.Amount),
         Instructions:      strings.TrimSpace(string(raw.Instructions)),

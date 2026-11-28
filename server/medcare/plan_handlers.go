@@ -39,6 +39,9 @@ type PlanDTO struct {
     BookID               uint         `json:"book_id"`
     MedicineID           uint         `json:"medicine_id"`
     MedicineName         string       `json:"medicine_name"`
+    // MedicineCategory 是关联药品的档案分类（口服/注射/…）；分类统计与徽标用它，
+    // 不依赖计划自身的给药途径（AI 建计划常把注射药 route 填成 oral，2026-11-28 用户反馈统计不对）。
+    MedicineCategory     string       `json:"medicine_category"`
     // MedicineMissing 表示这个计划关联的药品已被删除（归档），计划仍保留但需要改挂到别的药品，
     // 否则打卡时会因库存为 0 而提示库存不足。
     MedicineMissing bool `json:"medicine_missing"`
@@ -84,6 +87,10 @@ type DoseEventDTO struct {
     MedicineName    string     `json:"medicine_name"`
     // MedicineMissing 表示这条用药记录的药品已被删除（归档）或查不到，打卡会提示库存不足。
     MedicineMissing bool   `json:"medicine_missing"`
+    StockQuantity   float64 `json:"stock_quantity"`
+    StockUnit       string  `json:"stock_unit"`
+    // MedicineCategory 是关联药品的档案分类，今日页分类徽标与筛选按它统计。
+    MedicineCategory string `json:"medicine_category"`
     PlanTitle       string     `json:"plan_title"`
     Type            string     `json:"type"`
     DoseAmount      float64    `json:"dose_amount"`
@@ -168,6 +175,7 @@ func planToDTO(db *gorm.DB, plan Plan) PlanDTO {
     }
     return PlanDTO{
         ID: plan.ID, BookID: plan.BookID, MedicineID: plan.MedicineID, MedicineName: medicine.Name, MedicineMissing: medicineMissing,
+        MedicineCategory: medicine.Category,
         LocationID: plan.LocationID, LocationName: plan.LocationName, Address: plan.Address,
         Title: plan.Title, Type: plan.Type, DoseAmount: plan.DoseAmount, DoseUnit: plan.DoseUnit,
         Frequency: parsePlanFrequency(plan), StartDate: plan.StartDate, EndDate: plan.EndDate,
@@ -691,6 +699,17 @@ func repairStalePlanEvents(db *gorm.DB, bookID uint) {
         return
     }
     _ = book
+    // 「已完成」计划名下还挂着待用药 = 疗程刚被改过但状态没回拨（旧数据）：
+    // 先复活为进行中，让新安排照常提醒（2026-11-28）。
+    var revived []uint
+    db.Model(&Plan{}).
+        Joins("JOIN dose_events ON dose_events.plan_id = plans.id AND dose_events.status = ?", EventPending).
+        Where("plans.book_id = ? AND plans.status = ?", bookID, PlanCompleted).
+        Distinct().Pluck("plans.id", &revived)
+    if len(revived) > 0 {
+        db.Model(&Plan{}).Where("book_id = ? AND id IN ?", bookID, revived).
+            Updates(map[string]interface{}{"status": PlanActive, "updated_at": nowUTC()})
+    }
     // 计划已不在进行中：它名下所有未完成事件都不该再挂着（历史已打卡的保留）。
     var stale []DoseEvent
     db.Model(&DoseEvent{}).
@@ -923,6 +942,14 @@ func handleUpdatePlan(db *gorm.DB) gin.HandlerFunc {
             }
             n, err := generateForPlanRangeFrom(tx, plan, startOfToday(plan.Timezone))
             created = n
+            if err == nil && plan.Status == PlanCompleted && created > 0 {
+                // 已完成的计划被改了疗程、重新排出了新的待用药：回拨为「进行中」，
+                // 否则药品详情与计划列表会一直显示已完成（2026-11-28 用户反馈）。
+                plan.Status = PlanActive
+                if err := tx.Model(&plan).Update("status", PlanActive).Error; err != nil {
+                    return err
+                }
+            }
             return err
         })
         if err != nil {
@@ -1011,14 +1038,40 @@ func archivedMedicineIDs(db *gorm.DB, bookID uint) map[uint]bool {
     return set
 }
 
-// markEventsMedicineMissing 给事件列表补上「药品已删除」标记。
-func markEventsMedicineMissing(db *gorm.DB, bookID uint, dtos []DoseEventDTO) {
+// enrichEventsMedicine 批量补上药品缺失标记与当前库存，避免今日页逐条查询药品。
+func enrichEventsMedicine(db *gorm.DB, bookID uint, dtos []DoseEventDTO) {
     if len(dtos) == 0 {
         return
     }
-    archived := archivedMedicineIDs(db, bookID)
+    ids := make([]uint, 0, len(dtos))
+    seen := make(map[uint]bool, len(dtos))
+    for _, dto := range dtos {
+        if dto.MedicineID != 0 && !seen[dto.MedicineID] {
+            seen[dto.MedicineID] = true
+            ids = append(ids, dto.MedicineID)
+        }
+    }
+    medicines := make(map[uint]Medicine, len(ids))
+    if len(ids) > 0 {
+        var rows []Medicine
+        db.Where("book_id = ? AND id IN ?", bookID, ids).Find(&rows)
+        for _, medicine := range rows {
+            medicines[medicine.ID] = medicine
+        }
+    }
     for i := range dtos {
-        dtos[i].MedicineMissing = archived[dtos[i].MedicineID]
+        medicine, ok := medicines[dtos[i].MedicineID]
+        missing := !ok || medicine.ArchivedAt != nil
+        dtos[i].MedicineMissing = missing
+        if missing {
+            dtos[i].StockQuantity = 0
+            dtos[i].StockUnit = ""
+            dtos[i].MedicineCategory = ""
+            continue
+        }
+        dtos[i].StockQuantity = medicine.StockQuantity
+        dtos[i].StockUnit = medicine.Unit
+        dtos[i].MedicineCategory = medicine.Category
     }
 }
 
@@ -1132,7 +1185,7 @@ func handleListEvents(db *gorm.DB) gin.HandlerFunc {
         for _, ev := range rows {
             items = append(items, eventToDTO(ev))
         }
-        markEventsMedicineMissing(db, contextBookID(c), items)
+        enrichEventsMedicine(db, contextBookID(c), items)
         response.SuccessPage(c, items, total, page, pageSize)
     }
 }
@@ -1206,14 +1259,14 @@ func handleDashboard(db *gorm.DB) gin.HandlerFunc {
         for _, ev := range overdueRows {
             overdue = append(overdue, eventToDTO(ev))
         }
-        markEventsMedicineMissing(db, book.ID, overdue)
+        enrichEventsMedicine(db, book.ID, overdue)
         // 所有分组与「下一项」也补上药品缺失标记。
         for i := range groups {
-            markEventsMedicineMissing(db, book.ID, groups[i].Events)
+            enrichEventsMedicine(db, book.ID, groups[i].Events)
         }
         if next != nil {
             tmp := []DoseEventDTO{*next}
-            markEventsMedicineMissing(db, book.ID, tmp)
+            enrichEventsMedicine(db, book.ID, tmp)
             next = &tmp[0]
         }
         var member BookMember
@@ -1225,7 +1278,7 @@ func handleDashboard(db *gorm.DB) gin.HandlerFunc {
         if err := db.Where("book_id = ? AND status = ? AND scheduled_at > ?", book.ID, EventPending, now).Order("scheduled_at ASC").First(&nextRow).Error; err == nil {
             dto := eventToDTO(nextRow)
             tmp := []DoseEventDTO{dto}
-            markEventsMedicineMissing(db, book.ID, tmp)
+            enrichEventsMedicine(db, book.ID, tmp)
             upcoming = &tmp[0]
         }
         response.Success(c, DashboardDTO{

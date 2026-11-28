@@ -34,6 +34,9 @@ type MedicineDTO struct {
     CoverImageID      uint       `json:"cover_image_id"`
     Notes             string     `json:"notes"`
     StockQuantity     float64    `json:"stock_quantity"`
+    DailyUse          float64    `json:"daily_use"`
+    SevenDayUse       float64    `json:"seven_day_use"`
+    SupplyDays        *float64   `json:"supply_days,omitempty"`
     LowStockThreshold float64    `json:"low_stock_threshold"`
     LowStockNotifyEnabled bool   `json:"low_stock_notify_enabled"`
     ExpiryWarnDays    int        `json:"expiry_warn_days"`
@@ -440,7 +443,7 @@ func handleImportMedicines(db *gorm.DB) gin.HandlerFunc {
                     if err := tx.Where("id = ? AND book_id = ? AND archived_at IS NULL", item.ExistingMedicineID, bookID).First(&medicine).Error; err != nil {
                         return errors.New("选择的已有药品不存在：" + name)
                     }
-                } else if m, ok := matchMedicineInList(existing, name, item.Spec); ok {
+                } else if m, ok := matchMedicineAuto(existing, name, item.Spec); ok {
                     // 同名药品已在库里：合并补库存，不重复建档。
                     medicine = m
                     merged = true

@@ -38,7 +38,7 @@
         <div class="section-head"><h2>按药品</h2></div>
         <div class="card">
           <div v-if="!medicineBars.length" class="muted small">暂无数据</div>
-          <div v-for="b in medicineBars" :key="b.name" class="bar-row"><span class="truncate">{{ b.name }}</span><div class="bar-track"><div class="bar-fill" :style="{ width: b.width + '%' }" /></div><span>{{ b.count }}</span></div>
+          <div v-for="(b, i) in medicineBars" :key="b.name" class="bar-row"><span class="row-index">{{ i + 1 }}</span><span class="truncate">{{ b.name }}</span><div class="bar-track"><div class="bar-fill" :style="{ width: b.width + '%' }" /></div><span>{{ b.count }}</span></div>
         </div>
       </section>
 

@@ -46,12 +46,14 @@
         <div class="list">
           <article v-for="(ev, idx) in filteredOverdue" :key="ev.id" class="event-card overdue">
             <span class="event-index overdue">{{ idx + 1 }}</span>
-            <div class="type-dot" :class="ev.type"><AppIcon :name="typeIcon(ev.type)" :size="18" /></div>
+            <div class="type-dot" :class="evCat(ev)"><AppIcon :name="typeIcon(evCat(ev))" :size="18" /></div>
             <div class="event-main">
-              <div class="event-title-row"><span class="event-title">{{ ev.medicine_name || '药品已删除' }}</span><span v-if="ev.medicine_missing" class="badge missed">药品已删除</span><span class="badge type-badge" :class="ev.type || 'other'">{{ categoryLabel(ev.type) }}</span><span class="badge missed">{{ overdueLabel(ev) }}</span></div>
+              <div class="event-title-row"><span class="event-title">{{ ev.medicine_name || '药品已删除' }}</span><span v-if="ev.medicine_missing" class="badge missed">药品已删除</span><span class="badge type-badge" :class="evCat(ev)">{{ categoryLabel(evCat(ev)) }}</span><span class="badge missed">{{ overdueLabel(ev) }}</span></div>
               <div class="event-dose-row">
                 <span class="event-dose">{{ ev.dose_amount }} {{ ev.dose_unit }}</span>
                 <span class="event-time">{{ ev.local_time }}</span>
+                <span v-if="stockText(ev)" class="event-stock" :class="{ empty: Number(ev.stock_quantity || 0) <= 0 }">{{ stockText(ev) }}</span>
+                <button v-if="canStockIn && !ev.medicine_missing && ev.medicine_id" type="button" class="btn btn-ghost btn-xs event-stock-btn" @click.stop="openStockIn(ev)"><AppIcon name="download" :size="13" />入库</button>
                 <span v-if="ev.location_name" class="event-plan">{{ ev.location_name }}</span>
                 <span v-if="ev.executor_name" class="event-plan">{{ executorLabel(ev.executor_type) }} {{ ev.executor_name }}</span>
               </div>
@@ -73,9 +75,11 @@
       <section v-if="dashboard?.next_event && !typeFilter && !statusFilter" class="card next-card">
         <div class="next-main">
           <div class="eyebrow">下一项</div>
-          <div class="next-title">{{ dashboard.next_event.local_time }} · {{ dashboard.next_event.medicine_name }}<span class="badge type-badge" :class="dashboard.next_event.type || 'other'" style="margin-left:6px">{{ categoryLabel(dashboard.next_event.type) }}</span></div>
+          <div class="next-title">{{ dashboard.next_event.local_time }} · {{ dashboard.next_event.medicine_name }}<span class="badge type-badge" :class="evCat(dashboard.next_event)" style="margin-left:6px">{{ categoryLabel(evCat(dashboard.next_event)) }}</span></div>
           <div class="event-dose-row" style="margin-top:8px">
             <span class="event-dose">{{ dashboard.next_event.dose_amount }} {{ dashboard.next_event.dose_unit }}</span>
+            <span v-if="stockText(dashboard.next_event)" class="event-stock" :class="{ empty: Number(dashboard.next_event.stock_quantity || 0) <= 0 }">{{ stockText(dashboard.next_event) }}</span>
+            <button v-if="canStockIn && !dashboard.next_event.medicine_missing && dashboard.next_event.medicine_id" type="button" class="btn btn-ghost btn-xs event-stock-btn" @click.stop="openStockIn(dashboard.next_event)"><AppIcon name="download" :size="13" />入库</button>
             <span v-if="dashboard.next_event.location_name" class="event-plan">{{ dashboard.next_event.location_name }}</span>
             <span v-if="dashboard.next_event.executor_name" class="event-plan">{{ executorLabel(dashboard.next_event.executor_type) }} {{ dashboard.next_event.executor_name }}</span>
           </div>
@@ -100,22 +104,24 @@
               <div class="event-title-row">
                 <span class="event-title">{{ ev.medicine_name || '药品已删除' }}</span>
                 <span v-if="ev.medicine_missing" class="badge missed">药品已删除</span>
-                <span class="badge type-badge" :class="ev.type || 'other'">{{ categoryLabel(ev.type) }}</span>
+                <span class="badge type-badge" :class="evCat(ev)">{{ categoryLabel(evCat(ev)) }}</span>
                 <span class="badge" :class="statusClass(ev)">{{ statusLabel(ev) }}</span>
               </div>
               <div class="event-dose-row">
                 <span class="event-dose">{{ ev.dose_amount }} {{ ev.dose_unit }}</span>
                 <span class="event-time">{{ ev.local_time }}</span>
+                <span v-if="stockText(ev)" class="event-stock" :class="{ empty: Number(ev.stock_quantity || 0) <= 0 }">{{ stockText(ev) }}</span>
+                <button v-if="canStockIn && !ev.medicine_missing && ev.medicine_id" type="button" class="btn btn-ghost btn-xs event-stock-btn" @click.stop="openStockIn(ev)"><AppIcon name="download" :size="13" />入库</button>
                 <span v-if="ev.plan_title" class="event-plan">{{ ev.plan_title }}</span>
               </div>
               <div v-if="ev.location_name" class="event-meta location-line"><AppIcon name="location" :size="13" />{{ ev.location_name }}<span v-if="ev.address">· {{ ev.address }}</span></div>
               <div v-if="ev.executor_name" class="event-meta location-line"><AppIcon name="user" :size="13" />{{ executorLabel(ev.executor_type) }} {{ ev.executor_name }}</div>
-              <div v-if="ev.type === 'infusion' && infusionText(ev)" class="event-meta location-line"><AppIcon name="clock" :size="13" />{{ infusionText(ev) }}</div>
-              <div v-if="ev.type === 'infusion' && actualRange(ev)" class="event-meta location-line"><AppIcon name="clock" :size="13" />{{ actualRange(ev) }}</div>
+              <div v-if="evCat(ev) === 'infusion' && infusionText(ev)" class="event-meta location-line"><AppIcon name="clock" :size="13" />{{ infusionText(ev) }}</div>
+              <div v-if="evCat(ev) === 'infusion' && actualRange(ev)" class="event-meta location-line"><AppIcon name="clock" :size="13" />{{ actualRange(ev) }}</div>
               <div v-if="ev.medicine_missing" class="event-meta" style="color:var(--mc-danger)">关联药品已被删除，请到计划里改成现有药品，否则打卡会提示库存不足</div>
               <div v-if="canRecord && eventStatus(ev) === 'upcoming'" class="event-meta early-line">还没到点也可以提前完成，点左边的圆圈即可</div>
             </div>
-            <div class="type-dot" :class="ev.type"><AppIcon :name="typeIcon(ev.type)" :size="18" /></div>
+            <div class="type-dot" :class="evCat(ev)"><AppIcon :name="typeIcon(evCat(ev))" :size="18" /></div>
           </article>
         </div>
       </section>
@@ -149,8 +155,8 @@
       <section v-if="alerts.length" class="section">
         <div class="section-head"><h2>库存提醒</h2><router-link to="/medicines" class="small" style="color:var(--mc-primary-strong);font-weight:700">去补货</router-link></div>
         <div class="list">
-          <div v-for="m in alerts.slice(0, 3)" :key="m.id" class="card alert-row">
-            <span class="badge warn">库存 {{ m.stock_quantity }} {{ m.unit }}</span>
+          <div v-for="(m, i) in alerts.slice(0, 3)" :key="m.id" class="card alert-row">
+            <span class="row-index">{{ i + 1 }}</span><span class="badge warn">库存 {{ m.stock_quantity }} {{ m.unit }}</span>
             <div style="flex:1;min-width:0"><div style="font-weight:700">{{ m.name }}</div><div class="tiny muted">{{ m.nearest_expiry ? '最近有效期 ' + m.nearest_expiry : '未设置有效期' }}</div></div>
             <AppIcon name="chevron" :size="16" />
           </div>
@@ -230,6 +236,7 @@ const adjustPlan = ref<any>(null)
 const canRemind = computed(() => book.canRemind)
 const canRecord = computed(() => book.canRecord)
 const canMedicine = computed(() => book.canMedicineCreate || book.canPrescCreate)
+const canStockIn = computed(() => book.canMedicineCreate && book.canMedicineView)
 const canPlan = computed(() => book.canPlanCreate)
 const noRecordHint = '管理员没有勾「用药记录 · 点完成」，可在「成员与权限」里勾上，或点「提醒用药」催家人'
 const adjusting = ref(false)
@@ -306,7 +313,7 @@ const typeFilters = [
   { value: 'topical', label: '外用' },
   { value: 'other', label: '其他' },
 ]
-function matchesType(ev: DoseEvent) { return !typeFilter.value || (ev.type || 'other') === typeFilter.value }
+function matchesType(ev: DoseEvent) { return !typeFilter.value || evCat(ev) === typeFilter.value }
 const typedEvents = computed(() => allEvents.value.filter(matchesType))
 // 分类数量：按当前状态筛选统计各类有多少项，与下面的状态数量互相联动。
 const typeCounts = computed<Record<string, number>>(() => {
@@ -314,7 +321,7 @@ const typeCounts = computed<Record<string, number>>(() => {
   for (const ev of allEvents.value) {
     if (statusFilter.value && eventStatus(ev) !== statusFilter.value) continue
     c[''] = (c[''] || 0) + 1
-    const t = ev.type || 'other'
+    const t = evCat(ev)
     c[t] = (c[t] || 0) + 1
   }
   return c
@@ -348,6 +355,8 @@ const dateStrip = computed(() => {
 })
 
 // 药品分类中文名：与筛选条、药品页保持一致。
+// 分类口径：药品档案分类优先，兼容旧数据回退计划给药途径（AI 建计划常把注射药填成 oral）。
+function evCat(x: { medicine_category?: string; type?: string }) { return x.medicine_category || x.type || 'other' }
 function categoryLabel(type?: string) {
   switch (type) {
     case 'oral': return '口服'
@@ -374,6 +383,19 @@ async function startInfusion(ev: DoseEvent) {
   try { await eventApi.start(book.currentId, ev.id); ui.showToast('已记录开始时间'); actionEvent.value = null; await load() } catch (e: any) { ui.showToast(e?.response?.data?.message || '记录失败', 'error') }
 }
 function infusionText(ev: any) { const parts: string[] = []; if (ev?.drip_rate > 0) parts.push('滴速 ' + ev.drip_rate + ' 滴/分'); if (ev?.duration_minutes > 0) parts.push('预计 ' + ev.duration_minutes + ' 分钟'); return parts.join(' · ') }
+function formatStock(value?: number): string {
+  const n = Number(value || 0)
+  if (!Number.isFinite(n)) return '0'
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100)
+}
+function stockText(ev: DoseEvent): string {
+  if (ev.medicine_missing || !ev.stock_unit) return ''
+  return '库存 ' + formatStock(ev.stock_quantity) + ' ' + ev.stock_unit
+}
+function openStockIn(ev: DoseEvent) {
+  if (!ev.medicine_id || ev.medicine_missing) return
+  router.push({ name: 'Stock', query: { medicine_id: ev.medicine_id, action: 'in' } })
+}
 function statusClass(ev: DoseEvent) {
   const s = eventStatus(ev)
   if (s === 'done') return 'done'
@@ -605,6 +627,9 @@ watch(() => book.currentId, load)
 .event-card.done .event-dose { background: var(--mc-surface-2); color: var(--mc-text-muted); }
 .event-time { font-size: 13px; font-weight: 700; color: var(--mc-text); }
 .event-plan { font-size: 11.5px; color: var(--mc-text-muted); }
+.event-stock { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 6px; background: var(--mc-surface-2); color: var(--mc-text-muted); font-size: 11.5px; font-weight: 650; line-height: 1.5; white-space: nowrap; }
+.event-stock.empty { background: var(--mc-danger-soft, #fbe3e0); color: var(--mc-danger); }
+.event-stock-btn { height: 26px; min-height: 26px; padding: 0 7px; border-radius: 6px; font-size: 11.5px; gap: 3px; }
 /* 分组内序号：让一屏里十几条用药有明确次序，便于对照纸质记录 */
 .event-index { flex: 0 0 auto; min-width: 20px; height: 20px; padding: 0 4px; border-radius: 6px; background: var(--mc-surface-2); color: var(--mc-text-muted); font-size: 11.5px; font-weight: 700; line-height: 20px; text-align: center; }
 .event-index.done { background: var(--mc-primary-soft); color: var(--mc-primary-strong); }

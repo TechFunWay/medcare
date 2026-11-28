@@ -55,13 +55,15 @@
                   <button type="button" class="scan-check" :class="{ on: item.checked }" :aria-label="item.checked ? '取消选择' : '选择'" @click="item.checked = !item.checked">
                     <AppIcon v-if="item.checked" name="check" :size="16" />
                   </button>
-                  <b>{{ item.name || item.raw_name || '未命名药品' }}</b>
+                  <span class="row-index">{{ index + 1 }}</span><b>{{ item.name || item.raw_name || '未命名药品' }}</b>
                   <button type="button" class="link-btn" @click="item.expanded = !item.expanded">{{ item.expanded ? '收起' : '修改' }}</button>
                   <button type="button" class="icon-btn scan-del" aria-label="移除" @click="items.splice(index, 1)"><AppIcon name="trash" :size="16" /></button>
                 </div>
                 <div class="scan-item-meta">
                   <span v-if="item.needs_review" class="badge warn">请核对</span>
-                  <span v-if="item.existing" class="badge done">同名合并</span>
+                  <span v-if="item.existing" class="badge done" :title="item.matchWhy ? '依据：' + item.matchWhy : ''">{{ item.matchWhy === '同名' || !item.matchWhy ? '同名合并' : '自动匹配' }}</span>
+                  <span v-if="item.qtyNote" class="badge warn">{{ item.qtyNote }}</span>
+                  <span v-else-if="item.qtyWarn" class="badge missed" style="border-color:var(--mc-danger);color:var(--mc-danger)">需核对数量</span>
                   <span>{{ item.spec || '未填规格' }}</span>
                   <span class="dot">·</span>
                   <span v-if="isStock" class="qty">{{ fmtQty(item.quantity) }} {{ item.unit || '盒' }}</span>
@@ -94,7 +96,7 @@
                     <div class="field"><label>生产企业（可空）</label><input v-model="item.manufacturer" class="input" /></div>
                   </div>
                   <div v-else class="field"><label>生产企业（可空）</label><input v-model="item.manufacturer" class="input" /></div>
-                  <div v-if="medicines.length" class="field"><label>合并到已有药品（可空）</label><SheetSelect v-model="item.existing" placeholder="新建药品" :options="mergeOptions(item)" searchable /></div>
+                  <div v-if="medicines.length" class="field"><label>合并到已有药品（可空）</label><SheetSelect :model-value="item.existing" placeholder="新建药品" :options="mergeOptions(item)" searchable @update:model-value="(v: string | number) => setExisting(item, v)" /><p v-if="item.qtyNote" class="tiny" style="margin:4px 0 0;color:var(--mc-primary-strong)">{{ item.qtyNote }}</p><p v-if="item.qtyWarn" class="tiny" style="margin:4px 0 0;color:var(--mc-danger)">{{ item.qtyWarn }}</p></div>
                 </div>
               </article>
             </div>
@@ -131,6 +133,7 @@ import DateField from './DateField.vue'
 import TimeField from './TimeField.vue'
 import { medicineApi, type Medicine } from '../api/medcare'
 import { fixUnit, formOptions, specOptions, unitOptions } from '../utils/medicineMeta'
+import { convertPackQuantity, matchMedicineCandidates } from '../utils/medicineMatch'
 import { STOCK_CHANNEL_OPTIONS } from '../utils/stock'
 import { useUIStore } from '../stores/ui'
 import { useScanStore } from '../stores/scan'
@@ -145,7 +148,6 @@ const ui = useUIStore()
 const scan = useScanStore()
 const router = useRouter()
 // 归一化药名用于同名合并提示（与服务端口径一致：去空白、小写）。
-function normName(s: string) { return String(s || '').toLowerCase().replace(/\s+/g, '') }
 // 当前用药本最近的识别任务：弹层只是它的视图，关窗 / 切页任务仍在 store 里跑。
 const job = computed(() => scan.latestFor(props.bookId))
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -181,11 +183,35 @@ const loadingTitle = computed(() => {
 const checkedItems = computed(() => items.value.filter((i) => i.checked && String(i.name || '').trim()))
 const allChecked = computed(() => items.value.length > 0 && items.value.every((i) => i.checked))
 
+// 数量换算：inner 沿用 AI 库存单位或匹配药品单位；outer 与 inner 一致时原样返回。
+function applyConvert(qty: number, outer: string, inner: string, spec: string, packageSpec: string) {
+  if (!outer || !inner || outer === inner) return { quantity: qty, note: '', warn: '' }
+  return convertPackQuantity(qty, outer, inner, spec, packageSpec)
+}
+// 切换「合并到已有药品」时按新目标单位重算数量（始终从单据原始值出发，不会重复换算）。
+function setExisting(item: any, v: string | number) {
+  item.existing = Number(v) || 0
+  const inner = item.existing ? (props.medicines.find((m) => m.id === item.existing)?.unit || item.rawInner) : item.rawInner
+  const conv = applyConvert(Number(item.rawQty) || 0, item.rawOuter, inner, String(item.spec || ''), String(item.package_spec || ''))
+  item.unit = inner || item.unit
+  item.quantity = conv.quantity
+  item.qtyNote = conv.note
+  item.qtyWarn = conv.warn
+  const hit = (matchMedicineCandidates(String(item.name || item.raw_name || ''), String(item.spec || ''), props.medicines) as any[]).find((c) => c.med.id === item.existing)
+  item.matchWhy = hit ? hit.why : ''
+}
 function mergeOptions(item: any) {
-  return [
-    { value: 0, label: '新建药品' },
-    ...props.medicines.map((m) => ({ value: m.id, label: '合并到：' + m.name + ' · ' + (m.spec || m.unit) })),
-  ]
+  const opts: { value: number; label: string }[] = [{ value: 0, label: '新建药品' }]
+  const seen = new Set<number>()
+  // 候选按匹配度排前面，并在选项里说明依据；其余档案保持原顺序。
+  for (const c of matchMedicineCandidates(String(item.name || item.raw_name || ''), String(item.spec || ''), props.medicines)) {
+    seen.add(c.med.id)
+    opts.push({ value: c.med.id, label: '合并到：' + c.med.name + ' · ' + (c.med.spec || c.med.unit) + '（' + c.why + '）' })
+  }
+  for (const m of props.medicines) {
+    if (!seen.has(m.id)) opts.push({ value: m.id, label: '合并到：' + m.name + ' · ' + (m.spec || m.unit) })
+  }
+  return opts
 }
 function toggleAll() { const next = !allChecked.value; items.value.forEach((i) => { i.checked = next }) }
 function fmtQty(v: any) { const n = Number(v) || 0; return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100) }
@@ -196,7 +222,13 @@ function mapDraft(draft: any) {
   items.value = (draft?.items || []).map((it: any) => {
     const name = it.name || it.raw_name || ''
     // 库里已有同名药品：默认合并补库存，避免重复建档（服务端也会强制查重）。
-    const hit = props.medicines.find((m) => normName(m.name) === normName(name))
+    // 同名落空再做模糊匹配（忽略括号与规格 / 别名 / 包含关系），只取唯一高可信候选（2026-11-28 用户反馈全走新建）。
+    const cands = matchMedicineCandidates(name, it.spec || '', props.medicines)
+    const top = cands[0]
+    const hit = top && (top.score >= 90 || (top.score >= 85 && (cands.length === 1 || cands[1].score < top.score))) ? top : null
+    const aiUnit = fixUnit(it.unit || it.dose_unit, it.form, it.category || it.route, it.spec)
+    // 单据按盒/瓶记数量、库存按粒/支记单位时，先按规格换算（2 盒 × 24粒/盒 → 48），换算不出给核对提示。
+    const conv = applyConvert(Number(it.quantity) || 0, String(it.quantity_unit || ''), hit?.med.unit || aiUnit, String(it.spec || ''), String(it.package_spec || ''))
     return {
       checked: true,
       raw_name: it.raw_name || '',
@@ -205,15 +237,22 @@ function mapDraft(draft: any) {
       category: it.category || it.route || 'oral',
       form: it.form || '',
       spec: it.spec || '',
-      unit: fixUnit(it.unit || it.dose_unit, it.form, it.category || it.route, it.spec),
+      // 匹配到已有药品时单位跟随其库存单位，识别值只在没匹配上时使用。
+      unit: hit?.med.unit || aiUnit,
+      matchWhy: hit ? hit.why : '',
+      quantity: conv.quantity,
+      qtyNote: conv.note,
+      qtyWarn: conv.warn,
+      rawQty: Number(it.quantity) || 0,
+      rawOuter: String(it.quantity_unit || ''),
+      rawInner: aiUnit,
       package_spec: it.package_spec || '',
       manufacturer: it.manufacturer || '',
       notes: it.instructions || '',
-      quantity: Number(it.quantity) || 0,
       low_stock_threshold: Number(it.low_stock_threshold) || 0,
       expiry_warn_days: Number(it.expiry_warn_days) || 30,
       expiry_date: it.expiry_date || '',
-      existing: hit ? hit.id : 0,
+      existing: hit ? hit.med.id : 0,
       expanded: false,
       needs_review: !!it.needs_review,
     }

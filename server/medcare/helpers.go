@@ -313,7 +313,7 @@ func getPreferences(db *gorm.DB, userID uint) UserPreference {
     if v, err := sysconfig.GetConfig(db, "medcare_default_theme_brand", 0); err == nil && v != "" {
         brandDefault = v
     }
-    pref = UserPreference{UserID: userID, Timezone: BeijingTimezone, ThemeMode: modeDefault, ThemeBrand: brandDefault, LeadMinutes: 10, OverdueFirstMinutes: 15, OverdueRepeatMinutes: 60, OverdueMaxRepeats: 2, DailySummaryEnabled: true, DailySummaryTime: "21:00", IncludeLocationInNotifications: true, LowStockNotifyEnabled: true}
+    pref = UserPreference{UserID: userID, Timezone: BeijingTimezone, ThemeMode: modeDefault, ThemeBrand: brandDefault, LeadMinutes: 10, LeadReminderEnabled: true, DueReminderEnabled: true, OverdueReminderEnabled: true, OverdueFirstMinutes: 15, OverdueRepeatMinutes: 60, OverdueMaxRepeats: 2, DailySummaryEnabled: true, DailySummaryTime: "21:00", IncludeLocationInNotifications: true, LowStockNotifyEnabled: true}
     db.Create(&pref)
     return pref
 }

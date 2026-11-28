@@ -71,7 +71,7 @@
           <div v-for="(d, index) in form.frequency.custom_schedule" :key="index" class="custom-day">
             <div class="custom-day-head"><b>{{ d.date || '未选日期' }}</b><button type="button" class="icon-btn" aria-label="删除这一天" @click="removeCustomDay(index)"><AppIcon name="close" :size="16" /></button></div>
             <div class="field"><label>日期</label><DateField v-model="d.date" placeholder="选择日期" /></div>
-            <div class="field"><label>当天时间（逗号分隔）</label><input v-model="d.timesText" class="input" placeholder="例如：09:00, 18:00" /></div>
+            <div class="field"><label>当天时间</label><TimesField v-model="d.timesText" /></div>
           </div>
         </div>
         <button type="button" class="btn btn-outline btn-block" @click="addCustomDay"><AppIcon name="plus" :size="16" />添加一天</button>
@@ -85,7 +85,7 @@
           <template v-if="batch.mode === 'weekly'">
             <div class="field-row">
               <div class="field"><label>连续几周</label><input v-model.number="batch.weeks" type="number" min="1" max="52" class="input" /></div>
-              <div class="field"><label>每周时间（逗号分隔）</label><input v-model="batch.timesText" class="input" placeholder="09:00, 18:00" /></div>
+              <div class="field"><label>每周时间</label><TimesField v-model="batch.timesText" /></div>
             </div>
             <p class="tiny muted" style="margin:0 0 8px">从起始日期开始，每 7 天复制一天，时间不变。</p>
           </template>
@@ -94,7 +94,7 @@
               <div class="field"><label>间隔天数</label><input v-model.number="batch.intervalDays" type="number" min="1" max="60" class="input" placeholder="1 每天，2 隔天" /></div>
               <div class="field"><label>疗程天数</label><input v-model.number="batch.durationDays" type="number" min="1" max="365" class="input" /></div>
             </div>
-            <div class="field"><label>每天时间（逗号分隔）</label><input v-model="batch.timesText" class="input" placeholder="09:00, 18:00" /></div>
+            <div class="field"><label>每天时间</label><TimesField v-model="batch.timesText" /></div>
             <p class="tiny muted" style="margin:0 0 8px">例如间隔 2 天、疗程 14 天：从起始日期起每 2 天生成一天，共 7 天。</p>
           </template>
           <button type="button" class="btn btn-primary btn-block" @click="applyBatch">生成并追加</button>
@@ -129,7 +129,7 @@
       </div>
     </form>
     <div v-if="!isNew && plan && (book.canPlanEdit || book.canPlanDelete)" class="card" style="margin-top:14px">
-      <div class="section-head" style="margin-top:0"><h2>计划操作</h2><span class="badge">{{ statusLabel(plan.status) }}</span></div>
+      <div class="section-head" style="margin-top:0"><h2>计划操作</h2><span class="badge">{{ planDisplayLabel(plan) }}</span></div>
       <div class="list">
         <button v-if="plan.status === 'active'" class="btn btn-outline btn-block" @click="pause">暂停计划</button>
         <button v-if="plan.status === 'paused'" class="btn btn-outline btn-block" @click="resume">恢复计划</button>
@@ -159,8 +159,10 @@ import AppIcon from '../components/AppIcon.vue'
 import SheetSelect from '../components/SheetSelect.vue'
 import MedicinePicker from '../components/MedicinePicker.vue'
 import { unitOptions } from '../utils/medicineMeta'
+import { planDisplayLabel } from '../utils/plan'
 import DateField from '../components/DateField.vue'
 import TimeField from '../components/TimeField.vue'
+import TimesField from '../components/TimesField.vue'
 import { locationApi, medicineApi, planApi, type Location, type Medicine, type Plan } from '../api/medcare'
 import { useBookStore } from '../stores/book'
 import { useUIStore } from '../stores/ui'
@@ -228,7 +230,6 @@ const form = reactive<any>({
   start_date: localDate(), end_date: '', timezone: 'Asia/Shanghai', doctor: '', hospital: '', executor_type: 'self', executor_name: '', drip_rate: 0, duration_minutes: 0, notes: '',
   notifications_enabled: true, version: 0,
 })
-function statusLabel(s: string) { return s === 'active' ? '进行中' : s === 'paused' ? '已暂停' : s === 'ended' ? '已结束' : '已归档' }
 function toggleWeekday(d: number) {
   const list = form.frequency.weekdays || []
   form.frequency.weekdays = list.includes(d) ? list.filter((x: number) => x !== d) : [...list, d].sort((a: number, b: number) => a - b)

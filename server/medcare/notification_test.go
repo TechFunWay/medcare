@@ -1,6 +1,7 @@
 package medcare
 
 import (
+    "strings"
     "testing"
     "time"
 
@@ -95,5 +96,44 @@ func TestBackfillMemberJobs(t *testing.T) {
     db.Model(&NotificationJob{}).Where("event_id = ?", ev.ID).Count(&count)
     if count == 0 {
         t.Fatal("expected jobs for existing event after backfill")
+    }
+}
+// 9913 单条用药提醒也要带序号：不能只有合并提醒才使用结构化条目。
+func TestProcessSingleReminderUsesNumberedBody(t *testing.T) {
+    db := setupTestDB(t)
+    now := nowUTC()
+    book := MedicationBook{Name: "宝贝用药本", CareRecipientName: "宝贝", Timezone: BeijingTimezone, OwnerUserID: 1, CreatedBy: 1, Status: BookActive}
+    if err := db.Create(&book).Error; err != nil {
+        t.Fatal(err)
+    }
+    ev := DoseEvent{
+        BookID: book.ID, PlanID: 1, MedicineID: 1, MedicineName: "硫酸羟氯喹片(赛能)", Type: CatOral,
+        DoseAmount: 1, DoseUnit: "片", ScheduledAt: now.Add(-time.Hour),
+        LocalDate: todayIn(BeijingTimezone), LocalTime: "08:30", Status: EventPending,
+    }
+    if err := db.Create(&ev).Error; err != nil {
+        t.Fatal(err)
+    }
+    eventID := ev.ID
+    job := NotificationJob{
+        BookID: book.ID, RecipientUserID: 1, ChannelID: 0, ChannelType: ChannelInApp,
+        EventID: &eventID, Kind: JobOverdue1, ScheduledAt: now, RunAt: now, Status: JobPending,
+        DedupeKey: "single-numbered-body",
+    }
+    if err := db.Create(&job).Error; err != nil {
+        t.Fatal(err)
+    }
+
+    processNotificationJob(db, job)
+
+    var n InAppNotification
+    if err := db.Where("event_id = ?", ev.ID).First(&n).Error; err != nil {
+        t.Fatal(err)
+    }
+    if !strings.Contains(n.Body, "1. 硫酸羟氯喹片(赛能)（口服） 1 片") {
+        t.Fatalf("单条提醒正文应带序号 1，实际：%s", n.Body)
+    }
+    if !strings.Contains(n.Body, "原计划 08:30") {
+        t.Fatalf("单条提醒正文应包含原计划时间，实际：%s", n.Body)
     }
 }

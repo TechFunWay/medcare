@@ -64,10 +64,10 @@
         <span v-if="loading" class="tiny muted">加载中…</span>
       </div>
       <div v-if="!loading && !items.length" class="card muted">没有符合条件的出入库记录。</div>
-      <article v-for="x in items" :key="x.id" class="card detail-row">
+      <article v-for="(x, i) in items" :key="x.id" class="card detail-row">
         <div class="dr-main">
           <div class="dr-title">
-            <b>{{ x.medicine_name || '药品已删除' }}</b>
+            <span class="row-index">{{ i + 1 }}</span><b>{{ x.medicine_name || '药品已删除' }}</b>
             <span class="badge" :class="movementBadge(x.type)">{{ movementTypeLabel(x.type) }}</span>
             <span class="badge pending">{{ entrySourceLabel(x.entry_source) }}</span>
             <span v-if="(x as any).medicine_missing" class="badge missed">药品已删除</span>

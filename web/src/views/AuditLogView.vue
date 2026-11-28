@@ -24,9 +24,9 @@
       <p>新增、修改、入库、打卡等操作都会记录在这里。</p>
     </div>
     <div v-else class="list">
-      <div v-for="log in items" :key="log.id" class="card log-card">
+      <div v-for="(log, i) in items" :key="log.id" class="card log-card">
         <div class="log-main">
-          <div class="log-title"><b>{{ log.action }}</b><span class="badge" :class="methodBadge(log.method)">{{ methodLabel(log.method) }}</span></div>
+          <div class="log-title"><span class="row-index">{{ i + 1 }}</span><b>{{ log.action }}</b><span class="badge" :class="methodBadge(log.method)">{{ methodLabel(log.method) }}</span></div>
           <div class="tiny muted log-meta">
             <span>{{ log.actor_name || '未知成员' }}</span>
             <span class="dot">·</span><span>{{ targetLabel(log.target_type) }}</span>

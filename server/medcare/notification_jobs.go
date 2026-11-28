@@ -95,31 +95,58 @@ func ensureEventJobs(db *gorm.DB, ev DoseEvent) {
     }
     var members []BookMember
     db.Where("book_id = ? AND notifications_enabled = ?", ev.BookID, true).Find(&members)
-    payload := encodeJSON(gin.H{"event_id": ev.ID, "medicine_name": ev.MedicineName, "dose_amount": ev.DoseAmount, "dose_unit": ev.DoseUnit, "type": ev.Type, "scheduled_at": ev.ScheduledAt})
     for _, member := range members {
-        pref := getPreferences(db, member.UserID)
-        base := ev.ScheduledAt
-        if ev.SnoozeUntil != nil && ev.SnoozeUntil.After(base) {
-            base = *ev.SnoozeUntil
-        }
-        lead := base.Add(-time.Duration(pref.LeadMinutes) * time.Minute)
-        firstOverdue := base.Add(time.Duration(pref.OverdueFirstMinutes) * time.Minute)
-        kinds := []struct {
-            kind string
-            at   time.Time
-        }{
-            {JobLead, lead}, {JobDue, base}, {JobOverdue1, firstOverdue},
-        }
+        ensureEventJobsForMember(db, ev, member)
+    }
+}
+
+// ensureEventJobsForMember 按成员偏好生成提前/到时提醒；超时提醒由聚合器单独负责。
+func ensureEventJobsForMember(db *gorm.DB, ev DoseEvent, member BookMember) {
+    if !member.NotificationsEnabled {
+        return
+    }
+    pref := getPreferences(db, member.UserID)
+    base := ev.ScheduledAt
+    if ev.SnoozeUntil != nil && ev.SnoozeUntil.After(base) {
+        base = *ev.SnoozeUntil
+    }
+    type reminderKind struct {
+        kind string
+        at   time.Time
+    }
+    kinds := make([]reminderKind, 0, 2)
+    if pref.LeadReminderEnabled {
+        kinds = append(kinds, reminderKind{JobLead, base.Add(-time.Duration(pref.LeadMinutes) * time.Minute)})
+    }
+    if pref.DueReminderEnabled {
+        kinds = append(kinds, reminderKind{JobDue, base})
+    }
+    if len(kinds) == 0 {
+        return
+    }
+    payload := encodeJSON(gin.H{"event_id": ev.ID, "medicine_name": ev.MedicineName, "dose_amount": ev.DoseAmount, "dose_unit": ev.DoseUnit, "type": ev.Type, "scheduled_at": ev.ScheduledAt})
+    for _, k := range kinds {
+        createNotificationJob(db, ev.BookID, member.UserID, 0, ChannelInApp, &ev.ID, k.kind, k.at, payload)
+    }
+    var channels []NotificationChannel
+    db.Where("user_id = ? AND enabled = ? AND archived_at IS NULL AND status = ?", member.UserID, true, "active").Find(&channels)
+    for _, ch := range channels {
         for _, k := range kinds {
-            createNotificationJob(db, ev.BookID, member.UserID, 0, ChannelInApp, &ev.ID, k.kind, k.at, payload)
+            createNotificationJob(db, ev.BookID, member.UserID, ch.ID, ch.Type, &ev.ID, k.kind, k.at, payload)
         }
-        var channels []NotificationChannel
-        db.Where("user_id = ? AND enabled = ? AND archived_at IS NULL AND status = ?", member.UserID, true, "active").Find(&channels)
-        for _, ch := range channels {
-            for _, k := range kinds {
-                createNotificationJob(db, ev.BookID, member.UserID, ch.ID, ch.Type, &ev.ID, k.kind, k.at, payload)
-            }
-        }
+    }
+}
+
+func reminderKindEnabled(pref UserPreference, kind string) bool {
+    switch {
+    case kind == JobLead:
+        return pref.LeadReminderEnabled
+    case kind == JobDue:
+        return pref.DueReminderEnabled
+    case kind == JobOverdue1, kind == JobOverdue2, strings.HasPrefix(kind, JobOverdueRepeatPrefix), kind == JobReminderBatch:
+        return pref.OverdueReminderEnabled
+    default:
+        return true
     }
 }
 
@@ -150,6 +177,36 @@ func backfillMemberJobs(db *gorm.DB, bookID, userID uint) {
         ensureEventJobs(db, ev)
     }
     _ = userID
+}
+
+// refreshMemberReminderJobs 在偏好保存后取消旧任务，并按新开关重建该成员未来的提前/到时提醒。
+// 超时提醒由聚合器按周期生成，这里只取消尚未发送的聚合任务，下一周期会按新设置重新创建。
+func refreshMemberReminderJobs(db *gorm.DB, userID uint) {
+    var members []BookMember
+    db.Where("user_id = ?", userID).Find(&members)
+    now := nowUTC()
+    for _, member := range members {
+        db.Model(&NotificationJob{}).
+            Where("book_id = ? AND recipient_user_id = ? AND status IN ? AND kind IN ?", member.BookID, userID, []string{JobPending, JobRetry}, []string{JobLead, JobDue}).
+            Update("status", JobCanceled)
+        db.Model(&NotificationJob{}).
+            Where("book_id = ? AND recipient_user_id = ? AND status IN ? AND kind = ?", member.BookID, userID, []string{JobPending, JobRetry}, JobReminderBatch).
+            Update("status", JobCanceled)
+        if !member.NotificationsEnabled {
+            continue
+        }
+        var planIDs []uint
+        db.Model(&Plan{}).Where("book_id = ? AND notifications_enabled = ?", member.BookID, true).Pluck("id", &planIDs)
+        if len(planIDs) == 0 {
+            continue
+        }
+        var events []DoseEvent
+        db.Where("book_id = ? AND status = ? AND scheduled_at >= ? AND plan_id IN ?", member.BookID, EventPending, now, planIDs).
+            Order("scheduled_at ASC").Limit(5000).Find(&events)
+        for _, ev := range events {
+            ensureEventJobsForMember(db, ev, member)
+        }
+    }
 }
 
 // createSummaryJob 生成每日总结任务；dedupe 里带日期，保证同一天只有一条。
@@ -326,6 +383,8 @@ func runNotificationWorker() {
         logger.Error("medcare: load notification jobs: %v", err)
         return
     }
+	// 先处理聚合任务：同一用药本、收件人、渠道在当前周期只发一条。
+	// 单事件任务随后处理，供未纳入聚合器的历史任务与手动提醒兼容。
     batches, singles := partitionReminderJobs(jobs)
     for _, batch := range batches {
         processNotificationJobBatch(db, batch)
@@ -341,22 +400,24 @@ func buildMergedReminderMessage(bookName string, events []DoseEvent, allOverdue 
     sorted := make([]DoseEvent, len(events))
     copy(sorted, events)
     sort.Slice(sorted, func(a, b int) bool { return sorted[a].ScheduledAt.Before(sorted[b].ScheduledAt) })
-    lines := make([]string, 0, len(sorted)*2)
+    items := make([]notificationItem, 0, len(sorted))
     for _, ev := range sorted {
-        lines = append(lines, fmt.Sprintf("%s（%s） %.3g %s", ev.MedicineName, categoryLabelCN(ev.Type), ev.DoseAmount, ev.DoseUnit))
-        planLine := "原计划 " + ev.LocalTime
+        detail := "原计划 " + ev.LocalTime
         if !ev.ScheduledAt.IsZero() {
             if overdue := now.Sub(ev.ScheduledAt); overdue > time.Minute {
-                planLine += "，已超时 " + humanDurationCN(overdue)
+                detail += "，已超时 " + humanDurationCN(overdue)
             }
         }
-        lines = append(lines, planLine)
+        items = append(items, notificationItem{
+            Text:   fmt.Sprintf("%s（%s） %.3g %s", ev.MedicineName, categoryLabelCN(ev.Type), ev.DoseAmount, ev.DoseUnit),
+            Detail: detail,
+        })
     }
     title := fmt.Sprintf("用药提醒 · %d 项", len(sorted))
     if allOverdue {
         title = fmt.Sprintf("还没吃药 · 再次提醒（%d 项）", len(sorted))
     }
-    return notificationMessage{BookName: bookName, Title: title, Lines: lines}
+    return notificationMessage{BookName: bookName, Title: title, Items: items}
 }
 
 // partitionReminderJobs 把「能合并进一条消息」的用药提醒按
@@ -429,6 +490,11 @@ func processNotificationJobBatch(db *gorm.DB, jobs []NotificationJob) {
     var canceled []uint
     allOverdue := true
     for _, j := range claimed {
+        pref := getPreferences(db, j.RecipientUserID)
+        if !reminderKindEnabled(pref, j.Kind) {
+            canceled = append(canceled, j.ID)
+            continue
+        }
         if j.EventID == nil {
             canceled = append(canceled, j.ID)
             continue
@@ -508,6 +574,10 @@ func processNotificationJobBatch(db *gorm.DB, jobs []NotificationJob) {
 }
 
 func processNotificationJob(db *gorm.DB, job NotificationJob) {
+	if job.Kind == JobReminderBatch {
+		processReminderBatchJob(db, job)
+		return
+	}
     now := nowUTC()
     res := db.Model(&NotificationJob{}).Where("id = ? AND status IN ?", job.ID, []string{JobPending, JobRetry}).Updates(map[string]interface{}{"status": JobSending, "locked_at": &now, "worker_id": "medcare-worker"})
     if res.RowsAffected == 0 {
@@ -530,6 +600,10 @@ func processNotificationJob(db *gorm.DB, job NotificationJob) {
         return
     }
     pref := getPreferences(db, job.RecipientUserID)
+    if job.EventID != nil && !reminderKindEnabled(pref, job.Kind) {
+        markJobCanceled(db, job.ID)
+        return
+    }
     msg := notificationMessage{BookName: book.Name, Title: notificationJobTitle(job.Kind, ev), Lines: notificationJobLines(ev, pref), Link: publicBaseURL(db, nil) + "/today"}
     if job.Kind == JobSummary {
         localDate := todayIn(book.Timezone)
@@ -567,10 +641,30 @@ func processNotificationJob(db *gorm.DB, job NotificationJob) {
     if strings.HasPrefix(job.Kind, JobOverdueRepeatPrefix) {
         msg.Title = "还没吃药 · 再次提醒"
     }
+    // 单条用药提醒也使用带序号的结构化条目，保持与合并提醒一致的「1. 药品 / 原计划」格式。
+    // 总结、库存提醒、测试消息没有 EventID，仍沿用原来的平铺 Lines。
+    if job.EventID != nil && mergeableKindGroup(job.Kind) == "reminder" {
+        lines := notificationJobLines(ev, pref)
+        if len(lines) > 0 {
+            msg.Items = []notificationItem{{Text: lines[0], Detail: strings.Join(lines[1:], " · ")}}
+            msg.Lines = nil
+        }
+    }
     start := nowUTC()
     var sendErr error
     if job.ChannelType == ChannelInApp {
-        n := InAppNotification{BookID: job.BookID, UserID: job.RecipientUserID, EventID: job.EventID, Type: notificationInAppType(job.Kind), Title: msg.Title, Body: strings.Join(msg.Lines, " · "), CreatedAt: nowUTC()}
+        body := strings.Join(msg.Lines, " · ")
+        if len(msg.Items) > 0 {
+            parts := make([]string, 0, len(msg.Items)*2)
+            for i, item := range msg.Items {
+                parts = append(parts, fmt.Sprintf("%d. %s", i+1, item.Text))
+                if item.Detail != "" {
+                    parts = append(parts, item.Detail)
+                }
+            }
+            body = strings.Join(parts, " · ")
+        }
+        n := InAppNotification{BookID: job.BookID, UserID: job.RecipientUserID, EventID: job.EventID, Type: notificationInAppType(job.Kind), Title: msg.Title, Body: body, CreatedAt: nowUTC()}
         if err := db.Create(&n).Error; err != nil {
             sendErr = &deliveryError{Code: "INAPP_WRITE_FAILED", Message: "写入站内通知失败"}
         } else {
@@ -601,6 +695,100 @@ func processNotificationJob(db *gorm.DB, job NotificationJob) {
         code = de.Code
     }
     markJobFailed(db, job, code, sendErr.Error(), latency, permanent)
+}
+
+// processReminderBatchJob 读取聚合任务里的事件快照，统一发送一条编号提醒。
+// 发送成功后取消这些事件尚未发送的提醒任务，防止同一周期再次拆发。
+func processReminderBatchJob(db *gorm.DB, job NotificationJob) {
+    if !getPreferences(db, job.RecipientUserID).OverdueReminderEnabled {
+        markJobCanceled(db, job.ID)
+        return
+    }
+	now := nowUTC()
+	res := db.Model(&NotificationJob{}).Where("id = ? AND status IN ?", job.ID, []string{JobPending, JobRetry}).
+		Updates(map[string]interface{}{"status": JobSending, "locked_at": &now, "worker_id": "medcare-worker"})
+	if res.RowsAffected == 0 {
+		return
+	}
+	var payload struct {
+		EventIDs []uint `json:"event_ids"`
+	}
+	if err := decodeJSON(job.PayloadJSON, &payload); err != nil || len(payload.EventIDs) == 0 {
+		markJobCanceled(db, job.ID)
+		return
+	}
+	book, err := getBook(db, job.BookID)
+	if err != nil {
+		markJobFailed(db, job, "BOOK_NOT_FOUND", "用药本不存在", 0, true)
+		return
+	}
+	events := make([]DoseEvent, 0, len(payload.EventIDs))
+	seen := map[uint]bool{}
+	for _, id := range payload.EventIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		var ev DoseEvent
+		if err := db.Where("id = ? AND book_id = ?", id, job.BookID).First(&ev).Error; err != nil {
+			continue
+		}
+		if ev.Status != EventPending {
+			continue
+		}
+		events = append(events, ev)
+	}
+	if len(events) == 0 {
+		markJobCanceled(db, job.ID)
+		return
+	}
+	msg := buildMergedReminderMessage(book.Name, events, true, now)
+	msg.Link = publicBaseURL(db, nil) + "/today"
+	start := nowUTC()
+	var sendErr error
+	if job.ChannelType == ChannelInApp {
+		parts := make([]string, 0, len(msg.Items)*2)
+		for i, item := range msg.Items {
+			parts = append(parts, fmt.Sprintf("%d. %s", i+1, item.Text))
+			if item.Detail != "" {
+				parts = append(parts, item.Detail)
+			}
+		}
+		n := InAppNotification{BookID: job.BookID, UserID: job.RecipientUserID, Type: "dose_overdue", Title: msg.Title, Body: strings.Join(parts, " · "), CreatedAt: nowUTC()}
+		if err := db.Create(&n).Error; err != nil {
+			sendErr = &deliveryError{Code: "INAPP_WRITE_FAILED", Message: "写入站内通知失败"}
+		} else {
+			publishNotification(n)
+		}
+	} else {
+		var ch NotificationChannel
+		if err := db.Where("id = ? AND user_id = ? AND archived_at IS NULL", job.ChannelID, job.RecipientUserID).First(&ch).Error; err != nil {
+			sendErr = &deliveryError{Code: "CHANNEL_NOT_FOUND", Message: "通知渠道不存在", Permanent: true}
+		} else if !ch.Enabled || ch.Status != "active" {
+			sendErr = &deliveryError{Code: "CHANNEL_DISABLED", Message: "通知渠道已停用", Permanent: true}
+		} else {
+			sendCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			_, sendErr = sendChannelMessage(sendCtx, db, ch, msg)
+		}
+	}
+	latency := time.Since(start).Milliseconds()
+	if sendErr != nil {
+		var de *deliveryError
+		permanent := errors.As(sendErr, &de) && de.Permanent
+		code := "SEND_FAILED"
+		if errors.As(sendErr, &de) {
+			code = de.Code
+		}
+		markJobFailed(db, job, code, sendErr.Error(), latency, permanent)
+		return
+	}
+	db.Model(&job).Updates(map[string]interface{}{"status": JobSent, "attempts": job.Attempts + 1, "locked_at": nil, "last_error_code": "", "last_error_message": "", "updated_at": nowUTC()})
+	recordAttempt(db, job.ID, job.Attempts+1, start, "success", "", latency, fmt.Sprintf("merged:%d", len(events)))
+	// 只取消已纳入本次消息的事件任务；未来事件与其他成员的提醒不受影响。
+	db.Model(&NotificationJob{}).
+		Where("book_id = ? AND recipient_user_id = ? AND channel_id = ? AND event_id IN ? AND status IN ?", job.BookID, job.RecipientUserID, job.ChannelID, payload.EventIDs, []string{JobPending, JobRetry}).
+		Updates(map[string]interface{}{"status": JobCanceled, "updated_at": nowUTC()})
 }
 
 func markJobCanceled(db *gorm.DB, id uint) {
@@ -785,18 +973,34 @@ func notificationInAppType(kind string) string {
 
 // runOverdueReminders 每分钟检查一次：没按时完成、还在待完成的用药，
 // 按成员设置的重复间隔（最小 1 分钟）反复生成提醒任务，直到点完成/漏服/跳过。
-// 用「时间桶」做 dedupe，同一周期只会生成一条，不会重复轰炸。
+// 同一用药本、收件人、渠道在一个周期内只生成一条聚合任务，避免同一本拆成多条消息。
 func runOverdueReminders() {
     db := realtimeDB
     if db == nil {
         return
     }
+	// 旧版本按事件预生成的逾期任务会让同一本拆成多条消息，统一交给聚合器接管。
+	db.Model(&NotificationJob{}).
+		Where("event_id IS NOT NULL AND status IN ? AND (kind IN ? OR kind LIKE ?)", []string{JobPending, JobRetry}, []string{JobOverdue1, JobOverdue2}, JobOverdueRepeatPrefix+"%").
+		Update("status", JobCanceled)
     now := nowUTC()
     var events []DoseEvent
-    if err := db.Where("status = ? AND scheduled_at <= ?", EventPending, now).Limit(500).Find(&events).Error; err != nil {
+	if err := db.Where("status = ? AND scheduled_at <= ?", EventPending, now).Order("scheduled_at ASC").Limit(500).Find(&events).Error; err != nil {
         logger.Error("medcare: load overdue events: %v", err)
         return
     }
+	type aggregateKey struct {
+		bookID    uint
+		memberID  uint
+		channelID uint
+		channel   string
+	}
+	type aggregate struct {
+		eventIDs []uint
+		runAt    time.Time
+	}
+	aggregates := map[aggregateKey]*aggregate{}
+	order := make([]aggregateKey, 0)
     for _, ev := range events {
         var plan Plan
         if err := db.Where("id = ? AND book_id = ?", ev.PlanID, ev.BookID).First(&plan).Error; err != nil {
@@ -810,9 +1014,11 @@ func runOverdueReminders() {
         if len(members) == 0 {
             continue
         }
-        payload := encodeJSON(gin.H{"event_id": ev.ID, "medicine_name": ev.MedicineName, "dose_amount": ev.DoseAmount, "dose_unit": ev.DoseUnit, "type": ev.Type, "scheduled_at": ev.ScheduledAt})
         for _, member := range members {
             pref := getPreferences(db, member.UserID)
+            if !pref.OverdueReminderEnabled {
+                continue
+            }
             repeat := pref.OverdueRepeatMinutes
             if repeat < 1 {
                 repeat = 1
@@ -823,24 +1029,52 @@ func runOverdueReminders() {
             }
             first := base.Add(time.Duration(pref.OverdueFirstMinutes) * time.Minute)
             step := time.Duration(repeat) * time.Minute
-            // 第一次逾期由预生成的 overdue_1 负责，这里只补后续重复。
-            if now.Before(first.Add(step)) {
+			if now.Before(first) {
                 continue
             }
             bucket := int(now.Sub(first) / step)
-            if bucket < 1 || bucket > 500 {
+			if bucket < 0 || bucket > 500 {
                 continue
             }
-            kind := fmt.Sprintf("%s_%d", JobOverdueRepeatPrefix, bucket)
-            runAt := now
-            eventID := ev.ID
-            createDedupeJob(db, fmt.Sprintf("event:%d:%s:member:%d:channel:0", ev.ID, kind, member.UserID), ev.BookID, member.UserID, 0, ChannelInApp, &eventID, kind, runAt, payload)
-            var channels []NotificationChannel
-            db.Where("user_id = ? AND enabled = ? AND archived_at IS NULL AND status = ?", member.UserID, true, "active").Find(&channels)
+			cycleAt := first.Add(time.Duration(bucket) * step)
+			if cycleAt.Before(now.Add(-time.Minute)) {
+				cycleAt = now
+			}
+			channels := []struct {
+				id   uint
+				kind string
+			}{{0, ChannelInApp}}
+			var external []NotificationChannel
+			db.Where("user_id = ? AND enabled = ? AND archived_at IS NULL AND status = ?", member.UserID, true, "active").Find(&external)
+			for _, ch := range external {
+				channels = append(channels, struct {
+					id   uint
+					kind string
+				}{ch.ID, ch.Type})
+			}
             for _, ch := range channels {
-                createDedupeJob(db, fmt.Sprintf("event:%d:%s:member:%d:channel:%d", ev.ID, kind, member.UserID, ch.ID), ev.BookID, member.UserID, ch.ID, ch.Type, &eventID, kind, runAt, payload)
+				key := aggregateKey{bookID: ev.BookID, memberID: member.UserID, channelID: ch.id, channel: ch.kind}
+				agg := aggregates[key]
+				if agg == nil {
+					agg = &aggregate{runAt: cycleAt}
+					aggregates[key] = agg
+					order = append(order, key)
             }
+				if cycleAt.Before(agg.runAt) {
+					agg.runAt = cycleAt
+				}
+				agg.eventIDs = append(agg.eventIDs, ev.ID)
+			}
+		}
+	}
+	for _, key := range order {
+		agg := aggregates[key]
+		if agg == nil || len(agg.eventIDs) == 0 {
+			continue
         }
+		payload := encodeJSON(gin.H{"event_ids": agg.eventIDs})
+		dedupe := fmt.Sprintf("reminder-batch:%d:%d:%d:%s", key.bookID, key.memberID, key.channelID, agg.runAt.UTC().Format(time.RFC3339))
+		createDedupeJob(db, dedupe, key.bookID, key.memberID, key.channelID, key.channel, nil, JobReminderBatch, nowUTC(), payload)
     }
 }
 

@@ -7,8 +7,9 @@
     <div v-if="loading" class="card muted">加载中…</div>
     <div v-else-if="!items.length" class="empty card"><div class="empty-icon"><AppIcon name="location" :size="30" /></div><h3>还没有地点</h3><p>添加常去的医院、诊所，或居家地址。</p><button v-if="book.canPlanCreate" class="btn btn-primary" style="margin-top:12px" @click="openAdd">添加地点</button></div>
     <div v-else class="list">
-      <article v-for="l in items" :key="l.id" class="card loc-card">
+      <article v-for="(l, i) in items" :key="l.id" class="card loc-card">
         <div class="loc-main">
+          <span class="row-index">{{ i + 1 }}</span>
           <div class="type-dot" :class="l.type === 'hospital' ? 'infusion' : l.type === 'clinic' ? 'injection' : ''"><AppIcon name="location" :size="18" /></div>
           <div class="loc-body"><div class="loc-title-row"><b>{{ l.name }}</b><span class="badge">{{ typeLabel(l.type) }}</span></div><div class="muted small" style="margin-top:2px">{{ l.address || '未填地址' }}</div><div v-if="l.contact_name || l.contact_phone" class="tiny muted" style="margin-top:2px">{{ l.contact_name }} {{ l.contact_phone }}</div></div>
         </div>
@@ -64,7 +65,10 @@ watch(() => book.currentId, load)
 
 <style scoped>
 .loc-card { display: grid; gap: 9px; }
+/* 序号是 .loc-main 里的第一个 flex 项（与其它列表同口径）：直接挂在 grid 容器上会被
+   拉成整行宽的横条，所以必须放进 flex 行里。 */
 .loc-main { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
+.loc-main > .row-index { margin-top: 1px; }
 .loc-body { flex: 1; min-width: 0; }
 .loc-title-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-width: 0; }
 .loc-title-row b { font-size: 14.5px; overflow-wrap: anywhere; }

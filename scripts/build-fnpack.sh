@@ -72,8 +72,9 @@ for ARCH in "amd64" "arm64"; do
     --platform "linux/${ARCH}" \
     -e "LDFLAGS=${LDFLAGS}" \
     -e "ARCH=${ARCH}" \
+    -e "APK_MIRROR=${APK_MIRROR:-}" \
     golang:1.26-alpine \
-    sh -c 'apk add --no-cache gcc musl-dev && CGO_ENABLED=1 go build -ldflags "$LDFLAGS -extldflags -static" -o "medcare-linux-${ARCH}" .'
+    sh -c 'if [ -n "$APK_MIRROR" ]; then sed -i "s#https://dl-cdn.alpinelinux.org/alpine#$APK_MIRROR#" /etc/apk/repositories; fi; apk add --no-cache gcc musl-dev && CGO_ENABLED=1 go build -ldflags "$LDFLAGS -extldflags -static" -o "medcare-linux-${ARCH}" .'
 
   # Prepare build directory
   BUILD_PACK="${BUILD_DIR}/${APP_NAME}_${ARCH}"

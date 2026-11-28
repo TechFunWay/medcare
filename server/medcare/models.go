@@ -70,6 +70,9 @@ const (
     // JobOverdueRepeatPrefix 是「没按时吃药就按频率反复提醒、直到点完成」的动态任务，
     // 完整 kind 形如 overdue_repeat_3（第 3 次重复）。
     JobOverdueRepeatPrefix = "overdue_repeat"
+	// JobReminderBatch 是同一用药本、收件人、渠道在一个提醒周期内的汇总任务。
+	// PayloadJSON 保存 event_ids，由 worker 读取当前仍未完成的事件后统一发送。
+	JobReminderBatch = "reminder_batch"
     // JobLowStock 是库存低于阈值 / 缺货的提醒（无用药事件）。
     JobLowStock = "low_stock"
     JobSummary  = "daily_summary"
@@ -481,6 +484,9 @@ type UserPreference struct {
     UserID                         uint   `gorm:"primarykey" json:"user_id"`
     Timezone                       string `gorm:"size:64;not null;default:Asia/Shanghai" json:"timezone"`
     LeadMinutes                    int    `gorm:"not null;default:10" json:"lead_minutes"`
+    LeadReminderEnabled            bool   `gorm:"not null;default:true" json:"lead_reminder_enabled"`
+    DueReminderEnabled             bool   `gorm:"not null;default:true" json:"due_reminder_enabled"`
+    OverdueReminderEnabled         bool   `gorm:"not null;default:true" json:"overdue_reminder_enabled"`
     OverdueFirstMinutes            int    `gorm:"not null;default:15" json:"overdue_first_minutes"`
     OverdueRepeatMinutes           int    `gorm:"not null;default:60" json:"overdue_repeat_minutes"`
     OverdueMaxRepeats              int    `gorm:"not null;default:2" json:"overdue_max_repeats"`

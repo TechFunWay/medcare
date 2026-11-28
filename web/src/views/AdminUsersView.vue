@@ -21,7 +21,8 @@
       <p>{{ search ? '换个用户名试试。' : '第一个注册的账号会自动成为管理员。' }}</p>
     </div>
     <div v-else class="list">
-      <article v-for="u in users" :key="u.id" class="card user-row" @click="openSheet(u)">
+      <article v-for="(u, i) in users" :key="u.id" class="card user-row" @click="openSheet(u)">
+        <span class="row-index">{{ i + 1 }}</span>
         <div class="avatar">{{ u.username.slice(0, 1).toUpperCase() }}</div>
         <div class="user-body">
           <div class="user-title">

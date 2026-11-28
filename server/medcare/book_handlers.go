@@ -915,15 +915,30 @@ func handleGetPreferences(db *gorm.DB) gin.HandlerFunc {
 
 func handleUpdatePreferences(db *gorm.DB) gin.HandlerFunc {
     return func(c *gin.Context) {
-        var in UserPreference
-        if err := c.ShouldBindJSON(&in); err != nil {
+        var payload struct {
+            UserPreference
+            LeadReminderEnabled    *bool `json:"lead_reminder_enabled"`
+            DueReminderEnabled     *bool `json:"due_reminder_enabled"`
+            OverdueReminderEnabled *bool `json:"overdue_reminder_enabled"`
+        }
+        if err := c.ShouldBindJSON(&payload); err != nil {
             response.ErrorBadRequest(c, "参数无效")
             return
         }
+        in := payload.UserPreference
         pref := getPreferences(db, currentUserID(c))
         pref.Timezone = BeijingTimezone
         if in.LeadMinutes >= 0 && in.LeadMinutes <= 120 {
             pref.LeadMinutes = in.LeadMinutes
+        }
+        if payload.LeadReminderEnabled != nil {
+            pref.LeadReminderEnabled = *payload.LeadReminderEnabled
+        }
+        if payload.DueReminderEnabled != nil {
+            pref.DueReminderEnabled = *payload.DueReminderEnabled
+        }
+        if payload.OverdueReminderEnabled != nil {
+            pref.OverdueReminderEnabled = *payload.OverdueReminderEnabled
         }
         if in.OverdueFirstMinutes >= 5 && in.OverdueFirstMinutes <= 240 {
             pref.OverdueFirstMinutes = in.OverdueFirstMinutes
@@ -977,6 +992,7 @@ func handleUpdatePreferences(db *gorm.DB) gin.HandlerFunc {
             response.ErrorInternal(c, "保存偏好失败")
             return
         }
+        refreshMemberReminderJobs(db, currentUserID(c))
         response.Success(c, pref)
     }
 }

@@ -97,4 +97,10 @@ function choose(value: string | number) { emit('update:modelValue', value); open
 .mp-icon { color: var(--mc-text-muted); flex: 0 0 auto; }
 .mp-input { flex: 1 1 auto; min-width: 0; border: 0; background: transparent; padding: 0; min-height: 44px; }
 .mp-chips { margin-bottom: 8px; }
+/* 列表行样式与 SheetSelect 同口径：scoped 样式互不可见，这里必须自己留一份，
+   否则弹层里的药品行会退化成无边框的裸文字。 */
+.option-row { width: 100%; min-height: 46px; padding: 10px 12px; border: 1px solid var(--mc-border); border-radius: 12px; background: var(--mc-surface); display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 15px; font-weight: 600; text-align: left; }
+.option-row > span { min-width: 0; overflow-wrap: anywhere; }
+.option-row.active { border-color: var(--mc-primary); background: var(--mc-primary-soft); color: var(--mc-primary-strong); }
+.ss-list { max-height: 46dvh; overflow-y: auto; display: grid; gap: 6px; }
 </style>

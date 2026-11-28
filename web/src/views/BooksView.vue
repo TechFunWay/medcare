@@ -19,7 +19,8 @@
       <button class="btn btn-primary" style="margin-top:12px" @click="openCreate">创建用药本</button>
     </div>
     <div v-else class="list">
-      <article v-for="b in book.books" :key="b.id" class="card book-card">
+      <article v-for="(b, i) in book.books" :key="b.id" class="card book-card">
+        <span class="row-index">{{ i + 1 }}</span>
         <button class="book-icon" style="border:0" @click="enter(b.id)">{{ b.care_recipient_name.slice(0,1) }}</button>
         <div class="book-meta" @click="enter(b.id)">
           <div class="book-name">{{ b.name }} <span v-if="b.id === book.currentId" class="badge done">当前</span></div>
@@ -76,15 +77,16 @@
             <div class="section-head" style="margin-top:20px"><h2>成员与权限</h2><span class="badge">{{ members.length }} 人</span></div>
             <p class="tiny muted" style="margin:-2px 0 10px">逐格勾选，勾了才有：包括「能不能看」与「能不能改、能不能删」。老人不识字就由家人代管，把对应的格勾给实际动手的人；不想让其看到的（如处方单、检查报告）不勾「查看」即可。</p>
             <div class="list">
-              <div v-for="m in members" :key="m.user_id" class="member-row">
+              <div v-for="(m, i) in members" :key="m.user_id" class="member-row">
                 <div class="event-card" style="align-items:center;flex-wrap:wrap">
+                <span class="row-index">{{ i + 1 }}</span>
                   <div class="book-icon" style="width:38px;height:38px;border-radius:50%;font-size:14px">{{ m.username.slice(0,1) }}</div>
                   <div class="event-main" style="flex:1 1 130px">
                     <div class="event-title">{{ m.username }} <span v-if="m.is_self" class="badge done">我</span></div>
                     <div class="event-meta" style="gap:6px">
                       <span v-if="m.is_care_recipient" class="badge doctor">用药人</span>
                       <span class="badge">{{ roleLabel(m.role) }}</span>
-                      <span class="badge" :class="permBadgeClass(m)">{{ permsLabel(m) }}</span>
+                      <span class="badge badge-perms" :class="permBadgeClass(m)">{{ permsLabel(m) }}</span>
                     </div>
                   </div>
                   <div v-if="managed?.role === 'owner' && m.role !== 'owner'" style="display:flex;gap:6px;flex-wrap:wrap">
@@ -138,9 +140,9 @@
               <button class="btn btn-outline btn-block" style="margin-top:10px" @click="copy(createdInvite.link)">复制链接</button>
             </div>
             <div v-if="invites.length" style="margin-top:14px">
-              <div v-for="inv in invites" :key="inv.id" class="event-card" style="align-items:center">
+              <div v-for="(inv, i) in invites" :key="inv.id" class="event-card" style="align-items:center">
                 <div class="event-main">
-                  <div class="event-title">{{ roleLabel(inv.role) }}<span v-if="inv.as_care_recipient" class="badge doctor" style="margin-left:6px">用药人</span></div>
+                  <div class="event-title"><span class="row-index">{{ i + 1 }}</span> {{ roleLabel(inv.role) }}<span v-if="inv.as_care_recipient" class="badge doctor" style="margin-left:6px">用药人</span></div>
                   <div class="event-meta">已用 {{ inv.used_count }}/{{ inv.max_uses }} 次 · {{ inviteStatusLabel(inv.status) }}</div>
                 </div>
                 <button v-if="inv.status === 'active' && (isOwnerOfBook || inv.is_mine)" class="btn btn-danger btn-xs" @click="revokeInvite(inv)">撤销</button>
@@ -267,6 +269,9 @@ function permsLabel(m: Member): string {
       return (viewOnly ? "看" : "") + mod.label.replace(/与.*/, "") + (on.length > 1 && !viewOnly ? "·改" : "")
     })
     .filter(Boolean)
+  // 权限格多时徽标会很长（最多 22 格），成员行里放不下就顶出卡片边界。
+  // 只展示前 3 项，其余折成「等 N 项」，完整清单在「设置权限」弹层里看。
+  if (parts.length > 3) return parts.slice(0, 3).join(" ") + " 等 " + parts.length + " 项"
   return parts.join(" ") || owned.length + " 格"
 }
 function permModeLabel(m: Member): string {
@@ -430,6 +435,8 @@ onMounted(async () => { await book.fetchBooks(); if (route.query.create === '1')
 .invite-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--mc-text-muted); margin-bottom: 10px; }
 /* 成员行与其下方的权限面板算一组：组内 6px，组间靠 .list 的 7px 拉开层次 */
 .member-row { display: grid; gap: 6px; }
+/* 权限徽标可能很长（最多 22 格）：允许在自身块内换行，不许把成员行顶出卡片边界。 */
+.badge-perms { white-space: normal; max-width: 100%; text-align: left; line-height: 1.5; }
 .perm-panel { padding: 10px 12px; background: var(--mc-surface-2); box-shadow: none; }
 .perm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
 .perm-head b { font-size: 13px; overflow-wrap: anywhere; }

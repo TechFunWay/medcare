@@ -43,7 +43,12 @@ h1, h2, h3, p { margin: 0; }
 .page { width: 100%; max-width: 980px; margin: 0 auto; padding: 12px 14px 92px; }
 .page.narrow { max-width: 680px; }
 .page-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
-.page-head > div { flex: 1 1 auto; min-width: 0; }
+/* flex 基准取 0 而不是内容宽度：副标题（今日用药摘要）再长也只在自身块内换行，
+   不会把页头右侧那个单独的刷新/操作图标挤到下一行。
+   带 .head-actions 操作组（两个及以上按钮）的页头仍按内容宽度排，放不下时整组换行，
+   避免把标题挤成一窄列。 */
+.page-head > div { flex: 1 1 0; min-width: 0; }
+.page-head:has(> .head-actions) > div { flex: 1 1 auto; }
 .page-head > .btn, .page-head > .icon-btn, .page-head > a.btn { flex: 0 0 auto; }
 .page-head h1 { font-size: 22px; line-height: 1.25; letter-spacing: -.02em; overflow-wrap: break-word; }
 .page-head p { margin-top: 3px; color: var(--mc-text-muted); font-size: 12.5px; line-height: 1.5; }
@@ -375,4 +380,22 @@ input[type='date'], input[type='time'], input[type='datetime-local'] { width: 10
   .stat-value { font-size: 18px; }
   .bottom-nav { padding: 5px 4px calc(5px + env(safe-area-inset-bottom)); }
   .nav-item { min-width: 48px; }
+}
+
+/* 列表行序号：放在每行最左侧、主题色突出显示（2026-11-28 用户要求「序号放在前面，突出显示」） */
+.row-index {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--mc-primary-soft);
+  color: var(--mc-primary-strong);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 24px;
+  font-variant-numeric: tabular-nums;
 }

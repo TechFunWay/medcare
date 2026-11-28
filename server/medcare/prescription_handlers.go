@@ -423,7 +423,7 @@ func handleConfirmPrescription(db *gorm.DB) gin.HandlerFunc {
                     if err := tx.Where("id = ? AND book_id = ? AND archived_at IS NULL", item.MedicineID, book.ID).First(&medicine).Error; err != nil {
                         return errors.New("选择的已有药品不存在")
                     }
-                } else if m, ok := matchMedicineInList(existing, item.Name, item.Spec); ok {
+                } else if m, ok := matchMedicineAuto(existing, item.Name, item.Spec); ok {
                     // 同名药品已在库里：合并补库存，不重复建档（2026-11-17 防重复加入）。
                     medicine = m
                     merged = true

@@ -57,6 +57,9 @@ type prescriptionItem struct {
     IntervalHours int      `json:"interval_hours"`
     DurationDays  int      `json:"duration_days"`
     Quantity      float64  `json:"quantity"`
+    // QuantityUnit 是单据「数量」列自带的单位（如「2 盒」的 盒）；
+    // Unit 是按规格推的库存单位（如 0.3g*24粒 → 粒），两者不一致时由系统换算，AI 不要自己乘。
+    QuantityUnit string `json:"quantity_unit"`
     // UnitPrice / Amount 来自收费凭据，用于核对数量，不参与用药计划。
     UnitPrice    float64 `json:"unit_price"`
     Amount       float64 `json:"amount"`
@@ -360,7 +363,7 @@ func recognizeKindUserText(kind string) string {
             "items 逐条提取单据上的每一种药品：raw_name(原文名称), name(去掉规格括号后的名称), generic_name, " +
             "spec(规格如 20mg/支、0.3g*24粒), form(片剂/胶囊/注射液等), route(oral/injection/infusion/topical/other), " +
             "category(同 route 的取值), package_spec(包装规格), manufacturer(生产企业，单据上有才填), " +
-            "quantity(数量列), unit(单位；**优先看规格末尾**：2mg*28片→片、10mg/支→支、20片/盒→盒、3g*10袋→袋；规格看不出再按剂型，片剂/胶囊填「盒」、注射剂填「支」、输液填「瓶」、颗粒填「袋」，不要留空), unit_price(单价), amount(金额), instructions(用法说明), confidence(0-1), needs_review(布尔)。" +
+            "quantity(数量列的数字，照抄不换算：「2 盒」→ quantity=2), quantity_unit(数量列的单位词：「2 盒」→ 盒、「8 瓶」→ 瓶；没有单位词就留空), unit(库存单位；**优先看规格末尾**：2mg*28片→片、10mg/支→支、20片/盒→盒、3g*10袋→袋；规格看不出再按剂型，片剂/胶囊填「盒」、注射剂填「支」、输液填「瓶」、颗粒填「袋」，不要留空；**绝不要把盒乘成粒，换算由系统完成**), unit_price(单价), amount(金额), instructions(用法说明), confidence(0-1), needs_review(布尔)。" +
             "单据上没有剂量与用法就不要编造，dose_amount/dose_unit/times 留空并 needs_review=true。" +
             "只返回 JSON，字段：doc_type, hospital, department, doctor, prescription_date, patient_name, diagnosis, notes, items[...]。"
     default:

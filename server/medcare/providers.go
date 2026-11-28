@@ -19,9 +19,17 @@ import (
     "gorm.io/gorm"
 )
 
+// notificationItem 是一条带序号的用药记录：Text 为药品与剂量，Detail 为原计划/超时说明。
+// 用于多条用药合并提醒，避免所有信息混成平铺列表。
+type notificationItem struct {
+    Text   string
+    Detail string
+}
+
 type notificationMessage struct {
     Title    string
     Lines    []string
+    Items    []notificationItem
     Link     string
     BookName string
 }
@@ -44,10 +52,19 @@ func messageText(msg notificationMessage) string {
     }
     b.WriteString(msg.Title)
     b.WriteString("\n")
-    for _, line := range msg.Lines {
-        b.WriteString("- ")
-        b.WriteString(line)
-        b.WriteString("\n")
+    if len(msg.Items) > 0 {
+        for i, item := range msg.Items {
+            b.WriteString(fmt.Sprintf("%d. %s\n", i+1, item.Text))
+            if item.Detail != "" {
+                b.WriteString("   " + item.Detail + "\n")
+            }
+        }
+    } else {
+        for _, line := range msg.Lines {
+            b.WriteString("- ")
+            b.WriteString(line)
+            b.WriteString("\n")
+        }
     }
     // 通知正文不再拼接访问路径：对方看到 /medicines、/today 这类路径既看不懂也不好看，
     // 需要点进来看的用邮件里的「打开用药管理」按钮即可。
@@ -98,11 +115,24 @@ func sendEmailChannel(ctx context.Context, db *gorm.DB, ch NotificationChannel, 
     }
     plain := messageText(msg)
     subject := msg.Title
-    html := "<h3>" + htmlEscape(msg.Title) + "</h3><ul>"
-    for _, line := range msg.Lines {
-        html += "<li>" + htmlEscape(line) + "</li>"
+    html := "<h3>" + htmlEscape(msg.Title) + "</h3>"
+    if len(msg.Items) > 0 {
+        html += "<ol>"
+        for _, item := range msg.Items {
+            html += "<li>" + htmlEscape(item.Text)
+            if item.Detail != "" {
+                html += "<br><span style=\"color:#666\">" + htmlEscape(item.Detail) + "</span>"
+            }
+            html += "</li>"
+        }
+        html += "</ol>"
+    } else {
+        html += "<ul>"
+        for _, line := range msg.Lines {
+            html += "<li>" + htmlEscape(line) + "</li>"
+        }
+        html += "</ul>"
     }
-    html += "</ul>"
     if msg.Link != "" {
         html += "<p><a href=\"" + htmlEscape(msg.Link) + "\">打开用药管理</a></p>"
     }
@@ -264,8 +294,17 @@ func feishuPostContent(msg notificationMessage, keyword string) [][]map[string]i
         rows = append(rows, []map[string]interface{}{{"tag": "text", "text": "【用药管理】" + msg.BookName}})
     }
     rows = append(rows, []map[string]interface{}{{"tag": "text", "text": msg.Title}})
-    for _, line := range msg.Lines {
-        rows = append(rows, []map[string]interface{}{{"tag": "text", "text": "· " + line}})
+    if len(msg.Items) > 0 {
+        for i, item := range msg.Items {
+            rows = append(rows, []map[string]interface{}{{"tag": "text", "text": fmt.Sprintf("%d. %s", i+1, item.Text)}})
+            if item.Detail != "" {
+                rows = append(rows, []map[string]interface{}{{"tag": "text", "text": "   " + item.Detail}})
+            }
+        }
+    } else {
+        for _, line := range msg.Lines {
+            rows = append(rows, []map[string]interface{}{{"tag": "text", "text": "· " + line}})
+        }
     }
     if keyword != "" {
         rows = append(rows, []map[string]interface{}{{

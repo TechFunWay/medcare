@@ -58,8 +58,9 @@ for PLATFORM in "${PLATFORMS[@]}"; do
       -e "LDFLAGS=$LDFLAGS" \
       -e "GOARCH=$GOARCH" \
       -e "APP_NAME=$APP_NAME" \
+      -e "APK_MIRROR=${APK_MIRROR:-}" \
       golang:1.26-alpine \
-      sh -c 'apk add --no-cache gcc musl-dev >/dev/null && CGO_ENABLED=1 go build -ldflags "$LDFLAGS -extldflags -static" -o "$APP_NAME-linux-$GOARCH" .'
+      sh -c 'if [ -n "$APK_MIRROR" ]; then sed -i "s#https://dl-cdn.alpinelinux.org/alpine#$APK_MIRROR#" /etc/apk/repositories; fi; apk add --no-cache gcc musl-dev >/dev/null && CGO_ENABLED=1 go build -ldflags "$LDFLAGS -extldflags -static" -o "$APP_NAME-linux-$GOARCH" .'
     # 容器内产物名是 medcare-linux-<arch>，重命名成发行用的带版本名
     mv "server/$APP_NAME-linux-$GOARCH" "server/$OUTPUT_NAME"
   elif [ "$GOOS" = "windows" ]; then

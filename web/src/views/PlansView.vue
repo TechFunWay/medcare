@@ -79,7 +79,8 @@
           <p>{{ medQuery ? '换个药名关键词试试，或清空搜索。' : '可以前后翻一天，或到「按月」看看整月的计划。' }}</p>
         </div>
         <div v-else class="list">
-          <div v-for="ev in filteredDayEvents" :key="ev.id" class="card event-card" @click="router.push('/plans/' + ev.plan_id)">
+          <div v-for="(ev, i) in filteredDayEvents" :key="ev.id" class="card event-card" @click="router.push('/plans/' + ev.plan_id)">
+            <span class="row-index">{{ i + 1 }}</span>
             <div class="event-time"><b>{{ ev.local_time }}</b><span>{{ eventStatus(ev.status) }}</span></div>
             <div class="event-main">
               <div class="event-title"><b>{{ ev.medicine_name || '药品已删除' }}</b><span v-if="ev.medicine_missing" class="badge missed">药品已删除</span><span class="badge" :class="eventBadge(ev.status)">{{ eventStatus(ev.status) }}</span></div>
@@ -157,11 +158,11 @@
             <div class="type-dot"><AppIcon name="pill" :size="18" /></div>
             <div class="medicine-head-main"><b>{{ group.name }}</b><span class="tiny muted">{{ group.plans.length }} 个计划<span v-if="group.nextText"> · 下次 {{ group.nextText }}</span></span></div>
           </div>
-          <article v-for="p in group.plans" :key="p.id" class="card plan-card" @click="router.push('/plans/' + p.id)">
+          <article v-for="(p, pi) in group.plans" :key="p.id" class="card plan-card" @click="router.push('/plans/' + p.id)">
             <div class="plan-main">
-              <div class="type-dot" :class="p.type"><AppIcon :name="p.type === 'infusion' ? 'location' : 'pill'" :size="18" /></div>
+              <span class="row-index">{{ pi + 1 }}</span><div class="type-dot" :class="evCat(p)"><AppIcon :name="evCat(p) === 'infusion' ? 'location' : 'pill'" :size="18" /></div>
               <div class="plan-body">
-                <div class="plan-title-row"><b>{{ p.title || p.medicine_name || '药品已删除' }}</b><span v-if="p.medicine_missing" class="badge missed">药品已删除</span><span class="badge" :class="p.status === 'active' || p.status === 'completed' ? 'done' : 'pending'">{{ statusLabel(p.status) }}</span>
+                <div class="plan-title-row"><b>{{ p.title || p.medicine_name || '药品已删除' }}</b><span v-if="p.medicine_missing" class="badge missed">药品已删除</span><span class="badge" :class="planDisplayBadge(p)">{{ planDisplayLabel(p) }}</span>
                   <span v-if="p.status === 'active' && p.today_total > 0 && p.today_done >= p.today_total" class="badge done">今日已完成</span></div>
                 <div v-if="p.medicine_missing" class="tiny" style="color:var(--mc-danger);margin-top:2px">关联药品已被删除，点进来改成现有药品，否则会提示库存不足</div>
                 <div class="muted small" style="margin-top:2px">{{ p.dose_amount }} {{ p.dose_unit }} · {{ frequencyLabel(p) }}</div>
@@ -188,7 +189,7 @@ import { useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import DateField from '../components/DateField.vue'
 import { eventApi, planApi, type DoseEvent, type Plan } from '../api/medcare'
-import { frequencyLabel as frequencyLabelShared, planStatusLabel } from '../utils/plan'
+import { frequencyLabel as frequencyLabelShared, planDisplayBadge, planDisplayLabel, planStatusLabel } from '../utils/plan'
 import { useBookStore } from '../stores/book'
 import { useUIStore } from '../stores/ui'
 import { addDays, beijingMonthOf, daysInMonth, firstWeekdayOffset, formatDateTime as formatTime, localDate, weekdayShort } from '../utils/date'
@@ -220,6 +221,8 @@ const typeFilters = [
   { value: 'other', label: '其他' },
 ]
 const medQuery = ref('')
+// 分类口径：药品档案分类优先，兼容旧数据回退计划给药途径（AI 建计划常把注射药填成 oral）。
+function evCat(x: { medicine_category?: string; type?: string }) { return x.medicine_category || x.type || 'other' }
 function matchesType(t?: string) { return !typeFilter.value || (t || 'other') === typeFilter.value }
 // 药名模糊搜索：药品名或计划标题命中即可（按时间视图也用同一关键词）。
 function matchesQuery(ev: DoseEvent) {
@@ -227,8 +230,8 @@ function matchesQuery(ev: DoseEvent) {
   if (!q) return true
   return ((ev.medicine_name || '') + ' ' + (ev.plan_title || '')).toLowerCase().includes(q)
 }
-const filteredDayEvents = computed(() => dayEvents.value.filter((ev) => matchesType(ev.type) && matchesQuery(ev)))
-const filteredMonthEvents = computed(() => monthEvents.value.filter((ev) => matchesType(ev.type) && matchesQuery(ev)))
+const filteredDayEvents = computed(() => dayEvents.value.filter((ev) => matchesType(evCat(ev)) && matchesQuery(ev)))
+const filteredMonthEvents = computed(() => monthEvents.value.filter((ev) => matchesType(evCat(ev)) && matchesQuery(ev)))
 
 const allPlans = ref<Plan[]>([])
 // 当前状态筛选后的计划（分类筛选在 medicineGroups 里再筛一次）
@@ -247,7 +250,7 @@ const typeCounts = computed<Record<string, number>>(() => {
   for (const p of plans.value) {
     if (!matchesPlanQuery(p)) continue
     c[''] = (c[''] || 0) + 1
-    const t = p.type || 'other'
+    const t = evCat(p)
     c[t] = (c[t] || 0) + 1
   }
   return c
@@ -256,7 +259,7 @@ const typeCounts = computed<Record<string, number>>(() => {
 const statusCounts = computed<Record<string, number>>(() => {
   const c: Record<string, number> = { '': 0, active: 0, paused: 0, completed: 0, ended: 0 }
   for (const p of allPlans.value) {
-    if (typeFilter.value && (p.type || 'other') !== typeFilter.value) continue
+    if (typeFilter.value && evCat(p) !== typeFilter.value) continue
     if (!matchesPlanQuery(p)) continue
     c[''] = (c[''] || 0) + 1
     c[p.status] = (c[p.status] || 0) + 1
@@ -292,7 +295,7 @@ const monthGroups = computed(() => {
 const medicineGroups = computed(() => {
   const map = new Map<string, { key: string; name: string; plans: Plan[]; nextText: string }>()
   for (const p of plans.value) {
-    if (!matchesType(p.type)) continue
+    if (!matchesType(evCat(p))) continue
     // 按药名视图支持搜索：药品名或计划标题命中即保留该计划。
     if (!matchesPlanQuery(p)) continue
     const key = String(p.medicine_id || p.medicine_name)

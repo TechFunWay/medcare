@@ -67,12 +67,13 @@
       <p>{{ medicines.length ? '换个关键词试试。' : '先去「药品」页添加药品，再回来做入库。' }}</p>
     </div>
     <div v-else class="list">
-      <article v-for="m in filtered" :key="m.id" class="card stock-row">
+      <article v-for="(m, i) in filtered" :key="m.id" class="card stock-row">
         <div class="stock-body" @click="openDetail(m)">
-          <div class="stock-title"><b>{{ m.name }}</b><span class="badge" :class="badgeClass(m)">{{ statusLabel(m) }}</span></div>
+          <div class="stock-title"><span class="row-index">{{ i + 1 }}</span><b>{{ m.name }}</b><span class="badge" :class="badgeClass(m)">{{ statusLabel(m) }}</span></div>
           <div class="tiny muted stock-meta">
             <span>{{ m.spec || '未填规格' }}</span><span class="dot">·</span>
             <span class="stock-qty" :class="m.stock_quantity <= 0 ? 'low' : ''">{{ m.stock_quantity }} {{ m.unit }}</span>
+            <span class="dot">·</span><span class="supply-days" :class="{ low: m.supply_days !== undefined && Number(m.supply_days) < 7, none: m.supply_days === undefined }" :title="supplyTitle(m)">{{ supplyLabel(m) }}</span>
             <template v-if="m.nearest_expiry"><span class="dot">·</span><span>最近有效期 {{ m.nearest_expiry }}</span></template>
           </div>
         </div>
@@ -91,9 +92,9 @@
     <div v-if="loading && !items.length" class="card muted">加载中…</div>
     <div v-else-if="!items.length" class="card muted">还没有出入库记录。入库、出库、完成用药、盘点都会写在这里。</div>
     <div v-else class="list">
-      <router-link v-for="m in items" :key="m.id" :to="'/medicines/' + m.medicine_id" class="card move-card">
+      <router-link v-for="(m, i) in items" :key="m.id" :to="'/medicines/' + m.medicine_id" class="card move-card">
         <div class="move-body">
-          <div class="move-title"><b>{{ m.medicine_name || '药品' }}</b><span class="badge" :class="movementBadge(m.type)">{{ movementTypeLabel(m.type) }}</span></div>
+          <div class="move-title"><span class="row-index">{{ i + 1 }}</span><b>{{ m.medicine_name || '药品' }}</b><span class="badge" :class="movementBadge(m.type)">{{ movementTypeLabel(m.type) }}</span></div>
           <div class="tiny muted move-meta">
             <span>{{ entrySourceLabel(m.entry_source) }}</span>
             <template v-if="m.type === 'in'"><span class="dot">·</span><span>{{ channelLabel(m.channel) }}</span></template>
@@ -126,9 +127,9 @@
             <div v-if="detailLoading && !detailItems.length" class="card muted">加载中…</div>
             <div v-else-if="!detailItems.length" class="card muted">这个药品还没有库存变动记录。</div>
             <div v-else class="list">
-              <div v-for="x in detailItems" :key="x.id" class="card move-line">
+              <div v-for="(x, i) in detailItems" :key="x.id" class="card move-line">
                 <div class="ml-main">
-                  <div class="ml-top"><span class="badge" :class="movementBadge(x.type)">{{ movementTypeLabel(x.type) }}</span><b class="tiny muted">{{ entrySourceLabel(x.entry_source) }}</b></div>
+                  <div class="ml-top"><span class="row-index">{{ i + 1 }}</span><span class="badge" :class="movementBadge(x.type)">{{ movementTypeLabel(x.type) }}</span><b class="tiny muted">{{ entrySourceLabel(x.entry_source) }}</b></div>
                   <div class="tiny muted ml-meta">{{ formatFull(x.created_at) }}<template v-if="x.reason"> · {{ x.reason }}</template><template v-if="x.actor_name"> · {{ x.actor_name }}</template></div>
                 </div>
                 <div class="ml-right">
@@ -433,6 +434,22 @@ async function loadDetail(reset = true) {
   } finally { detailLoading.value = false }
 }
 
+function formatUse(value?: number): string {
+  const n = Number(value || 0)
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100)
+}
+function supplyLabel(m: Medicine): string {
+  if (m.supply_days === undefined || m.supply_days === null) return '暂无用量计划'
+  const days = Number(m.supply_days)
+  if (days <= 0) return '约够 0 天'
+  if (days < 1) return '不足 1 天'
+  return '约够 ' + (Math.round(days * 10) / 10) + ' 天'
+}
+function supplyTitle(m: Medicine): string {
+  if (m.supply_days === undefined || m.supply_days === null) return '暂无进行中的用药计划'
+  return '按未来7天计划估算：日均 ' + formatUse(m.daily_use) + ' ' + m.unit + '，7天需用 ' + formatUse(m.seven_day_use) + ' ' + m.unit
+}
+
 // 明细行要精确到时分：入库/出库时间点对不上会以为记错了。
 function formatFull(v: string) {
   if (!v) return ''
@@ -511,6 +528,9 @@ watch(() => book.currentId, async () => { await Promise.all([loadMedicines(), lo
 .stock-title b { font-size: 14px; overflow-wrap: anywhere; }
 .stock-meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
 .stock-meta .dot { color: var(--mc-border); }
+.supply-days { padding: 1px 6px; border-radius: 999px; background: var(--mc-primary-soft); color: var(--mc-primary-strong); font-weight: 700; }
+.supply-days.low { background: var(--mc-danger-soft, #fbe3e0); color: var(--mc-danger); }
+.supply-days.none { background: var(--mc-surface-2); color: var(--mc-text-muted); font-weight: 600; }
 .stock-actions { display: flex; gap: 6px; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
 .move-card { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; padding: 11px 12px; }
 .move-body { min-width: 0; }

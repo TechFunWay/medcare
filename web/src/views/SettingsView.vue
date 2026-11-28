@@ -33,10 +33,16 @@
     </section>
     <form v-if="tab === 'rhythm'" class="card" @submit.prevent="save">
       <div class="section-head" style="margin-top:0"><h2 style="font-size:16px">提醒节奏</h2><span class="badge">影响未来的提醒</span></div>
-      <div class="field-row"><div class="field"><label>提前提醒（分钟）</label><input v-model.number="pref.lead_minutes" type="number" min="0" max="120" class="input" /></div><div class="field"><label>每日总结时间</label><TimeField v-model="pref.daily_summary_time" placeholder="选择时间" /></div></div>
-      <div class="field-row"><div class="field"><label>首次逾期（分钟）</label><input v-model.number="pref.overdue_first_minutes" type="number" min="1" max="240" class="input" /></div><div class="field"><label>未完成重复提醒</label><SheetSelect v-model.number="pref.overdue_repeat_minutes" placeholder="提醒间隔" :options="repeatOptions" /></div></div>
-      <p class="tiny muted" style="margin:-4px 0 10px">没按时吃药就按这个间隔一直提醒，直到点「完成」为止。</p>
-      <div class="field" style="display:flex;justify-content:space-between;align-items:center"><label style="margin:0">每日总结</label><label class="switch"><input v-model="pref.daily_summary_enabled" type="checkbox" /><span /></label></div>
+      <div class="field reminder-toggle"><div><label style="margin:0">提前提醒</label><p class="tiny muted">到点前按设定时间提醒一次</p></div><label class="switch"><input v-model="pref.lead_reminder_enabled" type="checkbox" /><span /></label></div>
+      <div v-if="pref.lead_reminder_enabled" class="field"><label>提前多少分钟</label><input v-model.number="pref.lead_minutes" type="number" min="0" max="120" class="input" /></div>
+      <div class="field reminder-toggle"><div><label style="margin:0">到时提醒</label><p class="tiny muted">到达用药时间时提醒一次</p></div><label class="switch"><input v-model="pref.due_reminder_enabled" type="checkbox" /><span /></label></div>
+      <div class="field reminder-toggle"><div><label style="margin:0">超时提醒</label><p class="tiny muted">超过设定时间仍未完成，按间隔重复提醒</p></div><label class="switch"><input v-model="pref.overdue_reminder_enabled" type="checkbox" /><span /></label></div>
+      <template v-if="pref.overdue_reminder_enabled">
+        <div class="field-row"><div class="field"><label>首次逾期（分钟）</label><input v-model.number="pref.overdue_first_minutes" type="number" min="1" max="240" class="input" /></div><div class="field"><label>未完成重复提醒</label><SheetSelect v-model.number="pref.overdue_repeat_minutes" placeholder="提醒间隔" :options="repeatOptions" /></div></div>
+        <p class="tiny muted" style="margin:-4px 0 10px">没按时吃药就按这个间隔一直提醒，直到点「完成」为止。</p>
+      </template>
+      <div class="field reminder-toggle"><div><label style="margin:0">每日总结</label><p class="tiny muted">每天汇总完成、漏服与调整情况</p></div><label class="switch"><input v-model="pref.daily_summary_enabled" type="checkbox" /><span /></label></div>
+      <div v-if="pref.daily_summary_enabled" class="field"><label>每日总结时间</label><TimeField v-model="pref.daily_summary_time" placeholder="选择时间" /></div>
       <div class="field" style="display:flex;justify-content:space-between;align-items:center"><label style="margin:0">提醒中包含地点</label><label class="switch"><input v-model="pref.include_location_in_notifications" type="checkbox" /><span /></label></div>
       <div class="field" style="display:flex;justify-content:space-between;align-items:center"><label style="margin:0">提醒中包含备注</label><label class="switch"><input v-model="pref.include_notes_in_notifications" type="checkbox" /><span /></label></div>
       <div class="field" style="display:flex;justify-content:space-between;align-items:center"><label style="margin:0">库存不足提醒</label><label class="switch"><input v-model="pref.low_stock_notify_enabled" type="checkbox" /><span /></label></div>
@@ -239,7 +245,7 @@ const repeatOptions = [
   { value: 1, label: '每 1 分钟' }, { value: 2, label: '每 2 分钟' }, { value: 5, label: '每 5 分钟' },
   { value: 10, label: '每 10 分钟' }, { value: 15, label: '每 15 分钟' }, { value: 30, label: '每 30 分钟' }, { value: 60, label: '每 60 分钟' },
 ]
-const pref = reactive<any>({ lead_minutes: 10, overdue_first_minutes: 15, overdue_repeat_minutes: 60, overdue_max_repeats: 2, daily_summary_enabled: true, daily_summary_time: '21:00', include_location_in_notifications: true, include_notes_in_notifications: false, low_stock_notify_enabled: true })
+const pref = reactive<any>({ lead_reminder_enabled: true, due_reminder_enabled: true, overdue_reminder_enabled: true, lead_minutes: 10, overdue_first_minutes: 15, overdue_repeat_minutes: 60, overdue_max_repeats: 2, daily_summary_enabled: true, daily_summary_time: '21:00', include_location_in_notifications: true, include_notes_in_notifications: false, low_stock_notify_enabled: true })
 const smtp = reactive<any>({ smtp_host: '', smtp_port: 587, smtp_security: 'starttls', smtp_username: '', smtp_password: '', from_address: '', from_name: '用药管理', public_base_url: '' })
 const ai = reactive<any>({ enabled: false, provider_type: '', provider_name: '', base_url: '', model: '', api_key: '', timeout_seconds: 60, has_key: false })
 // 市面常见、提供 OpenAI 兼容接口的 AI 服务商。选一项会自动填 Base URL 与常用模型，
@@ -684,6 +690,8 @@ onMounted(load)
 .settings-tabs::-webkit-scrollbar { display: none; }
 .settings-tab { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--mc-border); background: var(--mc-surface); color: var(--mc-text-muted); font-size: 13px; font-weight: 650; }
 .settings-tab.active { border-color: var(--mc-primary); background: var(--mc-primary-soft); color: var(--mc-primary-strong); }
+.reminder-toggle { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--mc-border); }
+.reminder-toggle p { margin: 3px 0 0; line-height: 1.5; }
 .switch-row { display: flex; align-items: flex-start; gap: 10px; padding: 4px 0 2px; cursor: pointer; }
 .switch-input { flex: 0 0 auto; width: 22px; height: 22px; margin-top: 2px; accent-color: var(--mc-primary); }
 .switch-body { display: grid; gap: 3px; min-width: 0; }

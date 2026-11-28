@@ -1,10 +1,15 @@
 package medcare
 
 import (
+	"encoding/json"
     "fmt"
+	"net/http"
+	"net/http/httptest"
     "strings"
     "testing"
     "time"
+
+	"gorm.io/gorm"
 )
 
 // 三个事件同一渠道到点：应合成一条消息，正文三组「药名（类型）剂量 + 原计划/超时」。
@@ -54,6 +59,7 @@ func TestNotificationBatchMergesIntoSingleMessage(t *testing.T) {
 }
 
 func parseIntPtr(v uint) *uint { return &v }
+
 // 整批走真实处理流程：渠道不存在时应一次性把整批标记失败（而不是逐条发三条）。
 func TestProcessNotificationJobBatchSingleAttempt(t *testing.T) {
     db := newPlanTestDB(t)
@@ -114,6 +120,7 @@ func TestProcessNotificationJobBatchCancelsDoneEvent(t *testing.T) {
         t.Fatalf("未完成事件的任务应尝试发送（渠道不存在→失败）")
     }
 }
+
 // 分组规则：同渠道多个提醒合成一批；单条、站内、总结/库存/测试都走单条。
 func TestPartitionReminderJobs(t *testing.T) {
     p := func(v uint) *uint { return &v }
@@ -138,6 +145,7 @@ func TestPartitionReminderJobs(t *testing.T) {
         t.Fatalf("应有 4 条单发，实际 %d", len(singles))
     }
 }
+
 // 合并正文成品：标题带条数，正文按时间排序，每条两行。
 func TestBuildMergedReminderMessage(t *testing.T) {
     now := nowUTC()
@@ -161,7 +169,208 @@ func TestBuildMergedReminderMessage(t *testing.T) {
     if !strings.Contains(text, "原计划 18:00，已超时 2 小时") {
         t.Fatalf("超时时长不对：%s", text)
     }
-    if strings.Count(text, "- ") != 4 {
-        t.Fatalf("应有 4 行正文，实际：%s", text)
+    if !strings.Contains(text, "1. 环孢素软胶囊（口服） 2 片") {
+        t.Fatalf("第一条应带序号 1：%s", text)
     }
+    if !strings.Contains(text, "2. 黄体酮胶囊（口服） 2 颗") {
+        t.Fatalf("第二条应带序号 2：%s", text)
+    }
+    if !strings.Contains(text, "   原计划 18:00，已超时 2 小时") {
+        t.Fatalf("原计划应作为第一条的续行：%s", text)
+    }
+    if strings.Contains(text, "- ") {
+        t.Fatalf("合并提醒不应再使用平铺 bullet：%s", text)
+    }
+}
+
+// 飞书富文本与邮件 HTML 也要带序号，不能只有纯文本渠道有。
+func TestNumberedItemsRenderAcrossChannels(t *testing.T) {
+    msg := notificationMessage{
+        BookName: "宝贝用药本",
+        Title:    "还没吃药 · 再次提醒（2 项）",
+        Items: []notificationItem{
+            {Text: "环孢素软胶囊（口服） 2 片", Detail: "原计划 08:00，已超时 46 分钟"},
+            {Text: "硒酵母片（口服） 1 片", Detail: "原计划 08:30，已超时 16 分钟"},
+        },
+    }
+    rows := feishuPostContent(msg, "")
+    var flat []string
+    for _, row := range rows {
+        for _, cell := range row {
+            if s, ok := cell["text"].(string); ok {
+                flat = append(flat, s)
+            }
+        }
+    }
+    joined := strings.Join(flat, "\n")
+    for _, want := range []string{"1. 环孢素软胶囊（口服） 2 片", "2. 硒酵母片（口服） 1 片", "   原计划 08:00，已超时 46 分钟"} {
+        if !strings.Contains(joined, want) {
+            t.Fatalf("飞书富文本应包含 %q，实际：%s", want, joined)
+        }
+    }
+}
+
+func setupReminderBatchTest(t *testing.T) (*gorm.DB, time.Time) {
+	t.Helper()
+	db := setupTestDB(t)
+	now := nowUTC().Truncate(time.Second)
+	book := MedicationBook{Name: "合并提醒本", Timezone: BeijingTimezone, OwnerUserID: 1, CreatedBy: 1, Status: BookActive}
+	if err := db.Create(&book).Error; err != nil {
+		t.Fatal(err)
+	}
+	db.Create(&BookMember{BookID: book.ID, UserID: 1, Role: RoleOwner, NotificationsEnabled: true, JoinedAt: now})
+	db.Create(&UserPreference{UserID: 1, Timezone: BeijingTimezone, LeadMinutes: 1, OverdueFirstMinutes: 15, OverdueRepeatMinutes: 10, OverdueMaxRepeats: 2})
+	db.Create(&NotificationChannel{UserID: 1, Type: ChannelDingTalk, Name: "测试钉钉", Enabled: true, Status: "active", ConfigEncrypted: "unused"})
+	for i, name := range []string{"滋肾育胎丸", "硫酸羟氯喹片(赛能)", "黄体酮胶囊(益玛欣)"} {
+		id := uint(i + 1)
+		db.Create(&Medicine{ID: id, BookID: book.ID, Name: name, Category: CatOral, Unit: "片"})
+		db.Create(&Plan{ID: id, BookID: book.ID, MedicineID: id, Type: CatOral, DoseAmount: 1, DoseUnit: "片", FrequencyType: FreqDaily, Times: "[\"08:00\"]", StartDate: todayIn(BeijingTimezone), Timezone: BeijingTimezone, Status: PlanActive, NotificationsEnabled: true})
+		db.Create(&DoseEvent{ID: id, BookID: book.ID, PlanID: id, MedicineID: id, MedicineName: name, Type: CatOral, DoseAmount: 1, DoseUnit: "片", ScheduledAt: now.Add(-time.Duration(40+i*10) * time.Minute), LocalDate: todayIn(BeijingTimezone), LocalTime: fmt.Sprintf("0%d:00", 8+i), Status: EventPending})
+	}
+	return db, now
+}
+
+func TestRunOverdueRemindersAggregatesEventsPerChannel(t *testing.T) {
+	db, now := setupReminderBatchTest(t)
+	realtimeDB = db
+	t.Cleanup(func() { realtimeDB = nil })
+	runOverdueReminders()
+	var jobs []NotificationJob
+	if err := db.Where("kind = ?", JobReminderBatch).Find(&jobs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 2 {
+		t.Fatalf("站内与钉钉应各生成一条聚合任务，实际 %d 条", len(jobs))
+	}
+	for _, job := range jobs {
+		var payload struct {
+			EventIDs []uint `json:"event_ids"`
+		}
+		if err := json.Unmarshal([]byte(job.PayloadJSON), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if len(payload.EventIDs) != 3 {
+			t.Fatalf("同一渠道应合并 3 个事件，实际 %+v", payload.EventIDs)
+		}
+		if !job.RunAt.After(now.Add(-time.Minute)) {
+			t.Fatalf("聚合任务应立即可执行，实际 %s", job.RunAt)
+		}
+	}
+}
+
+func TestRunOverdueRemindersDoesNotSendFutureEventEarly(t *testing.T) {
+	db, now := setupReminderBatchTest(t)
+	realtimeDB = db
+	t.Cleanup(func() { realtimeDB = nil })
+	if err := db.Model(&DoseEvent{}).Where("id = ?", 3).Update("scheduled_at", now.Add(10*time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	runOverdueReminders()
+	var jobs []NotificationJob
+	db.Where("kind = ?", JobReminderBatch).Find(&jobs)
+	if len(jobs) != 2 {
+		t.Fatalf("应只为站内与钉钉各生成一条任务，实际 %d 条", len(jobs))
+	}
+	for _, job := range jobs {
+		var payload struct {
+			EventIDs []uint `json:"event_ids"`
+		}
+		_ = json.Unmarshal([]byte(job.PayloadJSON), &payload)
+		for _, id := range payload.EventIDs {
+			if id == 3 {
+				t.Fatalf("未到首次逾期时间的事件不能提前发送：%+v", payload.EventIDs)
+			}
+		}
+	}
+}
+
+func TestRunOverdueRemindersIsIdempotentWithinCycle(t *testing.T) {
+	db, _ := setupReminderBatchTest(t)
+	realtimeDB = db
+	t.Cleanup(func() { realtimeDB = nil })
+	runOverdueReminders()
+	runOverdueReminders()
+	var count int64
+	db.Model(&NotificationJob{}).Where("kind = ?", JobReminderBatch).Count(&count)
+	if count != 2 {
+		t.Fatalf("同一周期重复扫描不应重复建任务，实际 %d 条", count)
+	}
+}
+
+func TestRunOverdueRemindersCancelsLegacyOverdueJobs(t *testing.T) {
+	db, now := setupReminderBatchTest(t)
+	realtimeDB = db
+	t.Cleanup(func() { realtimeDB = nil })
+	for i, kind := range []string{JobOverdue1, JobOverdueRepeatPrefix + "_99"} {
+		eventID := uint(i + 1)
+		job := NotificationJob{BookID: 1, RecipientUserID: 1, ChannelID: 1, ChannelType: ChannelDingTalk, EventID: &eventID, Kind: kind, RunAt: now, Status: JobPending, DedupeKey: fmt.Sprintf("legacy-cleanup-%d", i)}
+		if err := db.Create(&job).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	runOverdueReminders()
+	var canceled int64
+	db.Model(&NotificationJob{}).Where("dedupe_key LIKE ? AND status = ?", "legacy-cleanup-%", JobCanceled).Count(&canceled)
+	if canceled != 2 {
+		t.Fatalf("旧版逐事件逾期任务应被聚合器接管并取消，实际 %d 条", canceled)
+	}
+}
+
+func TestProcessReminderBatchJobSendsOneNumberedMessage(t *testing.T) {
+	t.Setenv("MEDCARE_DATA_KEY", "test-reminder-batch-key")
+	db, now := setupReminderBatchTest(t)
+	realtimeDB = db
+	t.Cleanup(func() { realtimeDB = nil })
+	var requests int
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		var payload struct {
+			Markdown struct {
+				Text string `json:"text"`
+			} `json:"markdown"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("解码钉钉请求失败：%v", err)
+		}
+		bodies = append(bodies, payload.Markdown.Text)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"errcode":0,"errmsg":"ok"}`))
+	}))
+	defer srv.Close()
+	var channel NotificationChannel
+	db.First(&channel, 1)
+	encrypted, err := encryptString(db, encodeJSON(dingTalkConfig{Webhook: srv.URL}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Model(&channel).Update("config_encrypted", encrypted)
+	runOverdueReminders()
+	var jobs []NotificationJob
+	db.Where("kind = ? AND channel_type = ?", JobReminderBatch, ChannelDingTalk).Find(&jobs)
+	if len(jobs) != 1 {
+		t.Fatalf("应有一条钉钉聚合任务，实际 %d 条", len(jobs))
+	}
+	for i := 1; i <= 3; i++ {
+		eventID := uint(i)
+		db.Create(&NotificationJob{BookID: 1, RecipientUserID: 1, ChannelID: 1, ChannelType: ChannelDingTalk, EventID: &eventID, Kind: fmt.Sprintf("%s_%d", JobOverdueRepeatPrefix, i+10), RunAt: now, Status: JobPending, DedupeKey: fmt.Sprintf("legacy-%d", i)})
+	}
+	processNotificationJob(db, jobs[0])
+	if requests != 1 {
+		t.Fatalf("三个事件只应发一条钉钉消息，实际 %d 条", requests)
+	}
+	body := bodies[0]
+	for _, want := range []string{"3. 滋肾育胎丸（口服） 1 片", "2. 硫酸羟氯喹片(赛能)（口服） 1 片", "1. 黄体酮胶囊(益玛欣)（口服） 1 片"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("合并消息应包含 %q，实际：%s", want, body)
+		}
+	}
+	if strings.Index(body, "黄体酮胶囊") > strings.Index(body, "滋肾育胎丸") {
+		t.Fatalf("合并消息应按计划时间排序，实际：%s", body)
+	}
+	var canceled int64
+	db.Model(&NotificationJob{}).Where("channel_id = ? AND event_id IN ? AND status = ?", 1, []uint{1, 2, 3}, JobCanceled).Count(&canceled)
+	if canceled != 3 {
+		t.Fatalf("发送成功后应取消已合并的旧任务，实际 %d 条", canceled)
+	}
 }
