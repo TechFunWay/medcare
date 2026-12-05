@@ -92,12 +92,13 @@ start_process() {
     [ -n "${wizard_cors_origin}" ] && extra_args+=(-cors-origin "${wizard_cors_origin}")
     [ -n "${wizard_log_retention_days}" ] && extra_args+=(-log-retention-days "${wizard_log_retention_days}")
 
-    log_msg "Starting 用药管理 through the fnOS unified gateway and port ${PORT} ..."
+    log_msg "Starting 用药管理 direct port ${PORT} and fnOS unified gateway ..."
 
     cd "${APP_DIR}"
     ./medcare \
         -data-dir "${DATA_DIR}" \
-        -web-dir "${WEB_DIR}" \
+        -web-dir "${APP_DIR}/www" \
+        -gateway-web-dir "${WEB_DIR}" \
         -port "${PORT}" \
         -device-type fnos \
         -fnos-app \

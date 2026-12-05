@@ -365,6 +365,8 @@ export const eventApi = {
   get: (bookId: number, id: number) => request.get(`/api/medcare/books/${bookId}/dose-events/${id}`),
   start: (bookId: number, id: number) => request.post(`/api/medcare/books/${bookId}/dose-events/${id}/start`),
   complete: (bookId: number, id: number, data: any) => request.post(`/api/medcare/books/${bookId}/dose-events/${id}/complete`, data),
+  /** 批量补记：一次把多条过去漏掉的用药补记完成，逐条返回成功与失败原因。 */
+  batchComplete: (bookId: number, ids: number[], data: any = {}) => request.post(`/api/medcare/books/${bookId}/dose-events/batch-complete`, { ids, ...data }),
   undo: (bookId: number, id: number) => request.post(`/api/medcare/books/${bookId}/dose-events/${id}/undo`),
   miss: (bookId: number, id: number, data: any = {}) => request.post(`/api/medcare/books/${bookId}/dose-events/${id}/miss`, data),
   adjust: (bookId: number, id: number, data: any) => request.post(`/api/medcare/books/${bookId}/dose-events/${id}/adjust`, data),

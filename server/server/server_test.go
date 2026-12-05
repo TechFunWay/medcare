@@ -641,16 +641,6 @@ func TestFnOSListensOnPortAndGatewaySocket(t *testing.T) {
 	}
 }
 
-func TestFnOSDirectPortRedirectsToGatewayPrefix(t *testing.T) {
-	r, _ := setupFnOSTestRouter(t)
-	handler := newDirectHandler(r, config.Config{FnOSApp: true, GatewayPrefix: "/app/techfunway-smallgo"})
-	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
-	if w.Code != http.StatusTemporaryRedirect || w.Header().Get("Location") != "/app/techfunway-smallgo/" {
-		t.Fatalf("direct fnos entry = status %d location %q", w.Code, w.Header().Get("Location"))
-	}
-}
-
 func TestShortPasswordRejected(t *testing.T) {
 	r, _, _ := setupTestRouter(t)
 	w := doJSON(r, "POST", "/api/auth/register", "", map[string]string{"username": "bob", "password": "123"})

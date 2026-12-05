@@ -1,4 +1,19 @@
 #!/usr/bin/env bash
+# ---- 飞牛打包签名（统一口径，源自父仓库 fnos-signing/README.md）----
+# 有开发者证书 -> 签名打包；无证书 -> --nosign 打调试包(不能上架)；旧版 fnpack 无 cert 子命令 -> 原样构建。
+fnpack_build() {
+  if ! fnpack cert --help >/dev/null 2>&1; then
+    fnpack build
+    return
+  fi
+  if fnpack cert status 2>&1 | grep -qi 'not configured'; then
+    echo "⚠️  本机未导入飞牛开发者证书，改用 --nosign 打调试包（此包不能提交上架）" >&2
+    fnpack build --nosign
+  else
+    fnpack build
+  fi
+}
+
 # build-fnpack-local.sh — 不用 Docker，直接用 zig cc 交叉编译并打飞牛 fpk
 #
 # 用法: ./scripts/build-fnpack-local.sh [amd64|arm64|both]
@@ -7,6 +22,13 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
+
+# DSH 会把 HOME 重定向到内网仓库，Go/zig 的默认缓存目录可能不可写。
+# 与 build-all.sh 保持一致，显式落到父仓库 tmp/tools 下。
+export GOCACHE="${GOCACHE:-$ROOT_DIR/../tmp/tools/go-build-cache}"
+export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$ROOT_DIR/../tmp/tools/zig-cache}"
+export ZIG_LOCAL_CACHE_DIR="${ZIG_LOCAL_CACHE_DIR:-$ROOT_DIR/../tmp/tools/zig-cache-local}"
+mkdir -p "$GOCACHE" "$ZIG_GLOBAL_CACHE_DIR" "$ZIG_LOCAL_CACHE_DIR"
 
 TARGETS="${1:-both}"
 ZIG="${ZIG:-$ROOT_DIR/../tmp/tools/zig-macos-aarch64-0.13.0/zig}"
@@ -38,9 +60,14 @@ if not login or login.get("gatewayPrefix") != "/app/techfunway-medcare" or not l
     raise SystemExit("fnOS hidden entry must point to the login trampoline and stay hidden")
 PY
 
-echo "构建前端（网关前缀版）…"
-VITE_FNOS_APP=true VITE_BASE_PATH="/app/${FNOS_PKG_NAME}/" npm --prefix web ci --no-audit --no-fund >/dev/null
+echo "构建前端（直连版 + 网关前缀版）…"
+npm --prefix web ci --no-audit --no-fund >/dev/null
+rm -rf tmp/fnos-direct-web tmp/fnos-gateway-web
+mkdir -p tmp/fnos-direct-web tmp/fnos-gateway-web
+VITE_FNOS_APP=false npm --prefix web run build >/dev/null
+cp -R web/dist/. tmp/fnos-direct-web/
 VITE_FNOS_APP=true VITE_BASE_PATH="/app/${FNOS_PKG_NAME}/" npm --prefix web run build >/dev/null
+cp -R web/dist/. tmp/fnos-gateway-web/
 
 BUILD_DIR="release/${VERSION}"
 mkdir -p "${BUILD_DIR}"
@@ -60,13 +87,14 @@ build_one() {
   cp fnpack/ICON.PNG fnpack/ICON_256.PNG "${BUILD_PACK}/"
   cp "tmp/medcare-linux-${ARCH}" "${BUILD_PACK}/app/medcare"
   chmod +x "${BUILD_PACK}/app/medcare"
-  cp -R web/dist/. "${BUILD_PACK}/app/ui/"
+  cp -R tmp/fnos-direct-web/. "${BUILD_PACK}/app/www/"
+  cp -R tmp/fnos-gateway-web/. "${BUILD_PACK}/app/ui/"
   sed "s/^platform.*/platform                   = ${FNOS_PLATFORM}/" fnpack/manifest > "${BUILD_PACK}/manifest"
   sed -i '' "s/^version.*/version                    = ${VERSION#v}/" "${BUILD_PACK}/manifest" 2>/dev/null || \
     sed -i "s/^version.*/version                    = ${VERSION#v}/" "${BUILD_PACK}/manifest"
   find "${BUILD_PACK}" -name '.DS_Store' -delete
 
-  ( cd "${BUILD_PACK}" && fnpack build )
+  ( cd "${BUILD_PACK}" && fnpack_build )
   if [ -f "${BUILD_PACK}/${FNOS_PKG_NAME}.fpk" ]; then
     mv "${BUILD_PACK}/${FNOS_PKG_NAME}.fpk" "${BUILD_DIR}/${FNOS_PKG_NAME}_${VERSION}_${FILE_ARCH}.fpk"
   elif [ -f "${BUILD_PACK}/../${FNOS_PKG_NAME}.fpk" ]; then
@@ -86,6 +114,7 @@ case "${TARGETS}" in
 esac
 
 echo "恢复标准前端构建（直连端口用）…"
+rm -rf tmp/fnos-direct-web tmp/fnos-gateway-web
 VITE_FNOS_APP=false npm --prefix web run build >/dev/null
 rm -rf server/static/dist
 mkdir -p server/static

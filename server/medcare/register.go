@@ -181,7 +181,9 @@ func setupAuthRoutes(api *gin.RouterGroup, db *gorm.DB) {
     // 提醒用药：给用药人与能帮忙记录的家人发即时提醒，不动数据。
     book.POST("/dose-events/:id/remind", requirePermission(db, PermTodayRemind), handleRemindEvent(db))
     book.POST("/dose-events/:id/start", requirePermission(db, PermTodayRecord), handleStartEvent(db))
-    book.POST("/dose-events/:id/complete", requirePermission(db, PermTodayRecord), handleCompleteEvent(db))
+	book.POST("/dose-events/:id/complete", requirePermission(db, PermTodayRecord), handleCompleteEvent(db))
+	// 批量补记：过去某天忘了点完成、事后一次补齐，省得一条条点、条条刷新。
+	book.POST("/dose-events/batch-complete", requirePermission(db, PermTodayRecord), handleBatchCompleteEvents(db))
     book.POST("/dose-events/:id/undo", requirePermission(db, PermTodayRecord), handleUndoEvent(db))
     book.POST("/dose-events/:id/miss", requirePermission(db, PermTodayRecord), handleMarkMissed(db))
     book.POST("/dose-events/:id/snooze", requirePermission(db, PermTodayRecord), handleSnoozeEvent(db))

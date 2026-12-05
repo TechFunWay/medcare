@@ -1,9 +1,9 @@
 #!/bin/bash
 # 全平台编译打包——产物格式对齐 release/<版本>/ 发行目录规范：
-#   techfunway-medcare-v<版本>-{linux,darwin}-{amd64,arm64}.tar.gz
+#   techfunway-medcare-v<版本>-{linux,macos}-{amd64,arm64}.tar.gz
 #   techfunway-medcare-v<版本>-windows-amd64.zip
 #   docker-compose.yml（镜像 tag 钉死当前版本）/ docker-compose.latest.yml
-#   CHANGELOG.md / screenshots/ + screenshots-<版本>.zip
+#   CHANGELOG.md / screenshots/（图片与截图只保留目录形式，不打压缩包；来源 docs/screenshots/demo/）
 # 飞牛 fpk 由 scripts/build-fnpack-local.sh 单独产出（顺序：先 build-all，再 fnpack）。
 set -euo pipefail
 
@@ -43,7 +43,10 @@ PLATFORMS=(
 
 for PLATFORM in "${PLATFORMS[@]}"; do
   IFS="/" read -r GOOS GOARCH <<< "$PLATFORM"
-  OUTPUT_NAME="$PKG_PREFIX-v$VERSION-$GOOS-$GOARCH"
+  # 产物文件名里的系统名：Go 的 GOOS 叫 darwin，但用户只认 macos，
+  # 产物一律写成 macos（2026-12-02 用户定调，全部应用统一）。
+  LABEL="${GOOS/darwin/macos}"
+  OUTPUT_NAME="$PKG_PREFIX-v$VERSION-$LABEL-$GOARCH"
 
   echo "Building $OUTPUT_NAME..."
 
@@ -111,10 +114,21 @@ sed "s|techfunways/medcare:latest|techfunways/medcare:v$VERSION|g" \
 cp deploy/docker-compose.latest.yml "$BUILD_DIR/docker-compose.latest.yml"
 cp CHANGELOG.md "$BUILD_DIR/CHANGELOG.md"
 
-if [ -d screenshots ] && [ -n "$(ls -A screenshots 2>/dev/null)" ]; then
+# 把 README 用的展示图随发行目录一起发出去，让 release/<版本>/ 自包含。
+# 跟踪的真相来源是 docs/screenshots/（README 引用它们），根目录的 screenshots/ 不入库。
+if [ -d docs/screenshots/demo ] && [ -n "$(ls -A docs/screenshots/demo 2>/dev/null)" ]; then
   rm -rf "$BUILD_DIR/screenshots"
-  cp -R screenshots "$BUILD_DIR/screenshots"
-  ( cd "$BUILD_DIR" && zip -qr "screenshots-v$VERSION.zip" screenshots )
+  mkdir -p "$BUILD_DIR/screenshots"
+  cp docs/screenshots/demo/*.png "$BUILD_DIR/screenshots/"
+  # 图片与截图只保留目录形式，不再打成压缩包（2026-12-05 用户定调，全部应用统一）：
+  # 发行版也不上传图片压缩包，压缩包既占体积又和「发行版只发安装包与 Docker」冲突。
+  echo "Copied screenshots"
+fi
+
+# 目录说明：告诉用户每个文件是什么、哪个能装飞牛（2026-12-02 实测有用户
+# 把 docker-multiarch.oci.tar 当飞牛安装包导入，报「格式错误」）。
+if [ -f "${ROOT_DIR}/scripts/RELEASE-README.txt" ]; then
+  cp "${ROOT_DIR}/scripts/RELEASE-README.txt" "${BUILD_DIR}/"
 fi
 
 echo "All builds completed in $BUILD_DIR/"

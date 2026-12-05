@@ -123,7 +123,24 @@ func Start() {
 		os.Exit(1)
 	}
 
-	r := NewRouter(cfg, db, jwtSecret)
+	// 直连端口与飞牛网关使用两套完全独立的路由/前端：直连只提供应用自身账号接口，
+	// 网关只提供 /app/<包名>/ 前缀接口。这样两种登录方式可以共存，接口不会重叠。
+	directCfg := cfg
+	directCfg.FnOSApp = false
+	directCfg.GatewaySocket = ""
+	directCfg.GatewayPrefix = ""
+	directCfg.GatewayWebDir = ""
+	directRouter := NewRouter(directCfg, db, jwtSecret)
+
+	var gatewayRouter *gin.Engine
+	if cfg.FnOSApp {
+		gatewayCfg := cfg
+		if gatewayCfg.GatewayWebDir == "" {
+			gatewayCfg.GatewayWebDir = gatewayCfg.WebDir
+		}
+		gatewayCfg.WebDir = gatewayCfg.GatewayWebDir
+		gatewayRouter = NewRouter(gatewayCfg, db, jwtSecret)
+	}
 
 	// 匿名使用统计心跳：-disable-stats / DISABLE_STATS=1 可完全退出，
 	// 运行时也可由管理员通过 stats_enabled 配置关闭。
@@ -143,6 +160,20 @@ func Start() {
 	logger.Info("========================================")
 	logger.Info("  %s %s", version.AppName, version.Version)
 	logger.Info("========================================")
+	// 启动信息必须**看得见**：用户双击 / 直接运行二进制时，如果窗口里一个字都没有，
+	// 会以为程序没启动、反复双击（2026-12-02 Windows 用户实测反馈）。
+	// 这里在「没开 -log-console」时，把这段关键信息额外打到终端；Docker 与飞牛
+	// 也照样有输出，不影响文件日志。
+	if !cfg.LogConsole {
+		fmt.Printf("========================================\n")
+		fmt.Printf("  %s %s\n", version.AppName, version.Version)
+		fmt.Printf("========================================\n")
+		fmt.Printf("  Data Dir:    %s\n", cfg.DataDir)
+		fmt.Printf("  Web Dir:     %s\n", cfg.WebDir)
+		fmt.Printf("  访问地址:    http://localhost:%d\n", cfg.Port)
+		fmt.Printf("========================================\n")
+		fmt.Printf("服务已启动，请用浏览器打开上面的地址。关闭本窗口即停止服务。\n")
+	}
 	logger.Info("  Data Dir:    %s", cfg.DataDir)
 	logger.Info("  Database:    %s", cfg.DBPath)
 	logger.Info("  Web Dir:     %s", cfg.WebDir)
@@ -173,9 +204,13 @@ func Start() {
 
 	servers := make([]*http.Server, 0, len(listeners))
 	for _, listener := range listeners {
-		handler := http.Handler(r)
-		if !listener.IsFnOSGateway {
-			handler = newDirectHandler(r, cfg)
+		var handler http.Handler = directRouter
+		if listener.IsFnOSGateway {
+			handler = gatewayRouter
+		} else {
+			// 直连端口只跑应用自身账号体系；主动剥掉网关头，避免任何下游逻辑
+			// 误把客户端伪造的 X-Trim-* 当作飞牛身份。
+			handler = stripGatewayHeaders(handler)
 		}
 		srv := newHTTPServer(handler, listener.IsFnOSGateway)
 		servers = append(servers, srv)
@@ -207,20 +242,14 @@ func Start() {
 	logger.Info("Server exited")
 }
 
-// newDirectHandler keeps the configured TCP port useful in fnOS mode while
-// preserving the single canonical gateway-prefixed SPA URL. The browser is
-// redirected before loading assets, so Vite's /app/<appname>/ base is intact.
-func newDirectHandler(handler http.Handler, cfg config.Config) http.Handler {
-	if !cfg.FnOSApp {
-		return handler
-	}
-	prefix := strings.TrimSuffix(cfg.GatewayPrefix, "/") + "/"
+func stripGatewayHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" {
-			http.Redirect(w, r, prefix, http.StatusTemporaryRedirect)
-			return
+		for name := range r.Header {
+			if strings.HasPrefix(strings.ToLower(name), "x-trim-") {
+				delete(r.Header, name)
+			}
 		}
-		handler.ServeHTTP(w, r)
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -246,6 +275,8 @@ func newHTTPServer(handler http.Handler, fnOSGateway bool) *http.Server {
 }
 
 func listen(cfg config.Config) ([]listenerBinding, error) {
+	// 直连端口是独立的端口服务，供应用自身账号登录；飞牛网关另有 Unix socket。
+	// 两者路由与鉴权边界分开，但直连端口仍需对局域网开放。
 	tcpListener, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
 	if err != nil {
 		return nil, err
@@ -395,50 +426,58 @@ func NewRouter(cfg config.Config, db *gorm.DB, jwtSecret string) *gin.Engine {
 			c.Header("Content-Type", "application/manifest+json")
 			c.File(cfg.WebDir + "/manifest.webmanifest")
 		})
-		// Gateway trampoline: the fnOS desktop entry lands on the gateway origin,
-		// which intercepts the application's own Authorization credentials. This
-		// page exchanges the gateway session for a one-time ticket and hands the
-		// browser to the direct listener, injected here with the real service
-		// port, so every later API call stays authenticated.
-		appGroup.GET("/fnos-entry.html", func(c *gin.Context) {
-			data, err := os.ReadFile(filepath.Join(cfg.WebDir, "fnos-entry.html"))
-			if err != nil {
-				c.String(http.StatusNotFound, "未找到飞牛登录跳板页")
-				return
-			}
-			page := strings.ReplaceAll(string(data), "__APP_PORT__", strconv.Itoa(cfg.Port))
-			c.Header("Cache-Control", "no-store")
-			c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(page))
-		})
-		r.NoRoute(func(c *gin.Context) {
-			if !cfg.FnOSApp || c.Request.URL.Path == strings.TrimSuffix(cfg.GatewayPrefix, "/") || strings.HasPrefix(c.Request.URL.Path, strings.TrimSuffix(cfg.GatewayPrefix, "/")+"/") {
-				// The SPA shell must never be cached: a stale bundle keeps talking
-				// to the gateway after an upgrade and breaks fnOS login again.
-				c.Header("Cache-Control", "no-store")
-				if user.IsFnOSGatewayRequest(c.Request) {
-					// 网关域标志由服务端注入（记忆 fnos-packaging 2026-09-17 的口径）：
-					// 前端据此跳过 Authorization 头（网关会拦截应用自己的凭证），
-					// 会话走 HttpOnly Cookie，并就地直接调用 /auth/fnos/*。
-					data, err := os.ReadFile(cfg.WebDir + "/index.html")
-					if err != nil {
-						c.String(http.StatusNotFound, "未找到前端入口")
-						return
-					}
-					flag := []byte("<script>window.__FNOS_GATEWAY__=true</script>")
-					html := string(data)
-					if idx := strings.Index(strings.ToLower(html), "<head>"); idx >= 0 {
-						insert := idx + len("<head>")
-						html = html[:insert] + string(flag) + html[insert:]
-					} else {
-						html = string(flag) + html
-					}
-					c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(html))
+		if cfg.FnOSApp {
+			// 飞牛登录跳板只注册在网关路由器，直连端口不暴露这个接口。
+			appGroup.GET("/fnos-entry.html", func(c *gin.Context) {
+				data, err := os.ReadFile(filepath.Join(cfg.WebDir, "fnos-entry.html"))
+				if err != nil {
+					c.String(http.StatusNotFound, "未找到飞牛登录跳板页")
 					return
 				}
-				c.File(cfg.WebDir + "/index.html")
+				page := strings.ReplaceAll(string(data), "__APP_PORT__", strconv.Itoa(cfg.Port))
+				c.Header("Cache-Control", "no-store")
+				c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(page))
+			})
+		}
+		r.NoRoute(func(c *gin.Context) {
+			path := c.Request.URL.Path
+			// API 404 不能回落成 SPA，否则直连端口会把未注册的飞牛登录接口
+			// 伪装成 200 页面，接口边界也不清晰。
+			if path == "/api" || strings.HasPrefix(path, "/api/") {
+				c.Status(http.StatusNotFound)
 				return
 			}
-			c.Status(http.StatusNotFound)
+			if !cfg.FnOSApp && (path == "/app" || strings.HasPrefix(path, "/app/")) {
+				c.Status(http.StatusNotFound)
+				return
+			}
+			if cfg.FnOSApp && path != strings.TrimSuffix(cfg.GatewayPrefix, "/") && !strings.HasPrefix(path, strings.TrimSuffix(cfg.GatewayPrefix, "/")+"/") {
+				c.Status(http.StatusNotFound)
+				return
+			}
+			// The SPA shell must never be cached: a stale bundle keeps talking
+			// to the gateway after an upgrade and breaks fnOS login again.
+			c.Header("Cache-Control", "no-store")
+			if user.IsFnOSGatewayRequest(c.Request) {
+				// 网关域标志由服务端注入：前端据此跳过 Authorization 头，
+				// 会话走 HttpOnly Cookie，并就地直接调用 /auth/fnos/*。
+				data, err := os.ReadFile(cfg.WebDir + "/index.html")
+				if err != nil {
+					c.String(http.StatusNotFound, "未找到前端入口")
+					return
+				}
+				flag := []byte("<script>window.__FNOS_GATEWAY__=true</script>")
+				html := string(data)
+				if idx := strings.Index(strings.ToLower(html), "<head>"); idx >= 0 {
+					insert := idx + len("<head>")
+					html = html[:insert] + string(flag) + html[insert:]
+				} else {
+					html = string(flag) + html
+				}
+				c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(html))
+				return
+			}
+			c.File(cfg.WebDir + "/index.html")
 		})
 	}
 

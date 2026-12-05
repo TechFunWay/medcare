@@ -36,6 +36,9 @@
             <button class="icon-btn" :aria-label="'切换主题（当前：' + theme.modeLabel + '）'" @click="toggleTheme">
               <AppIcon :name="theme.isDark ? 'moon' : 'sun'" :size="20" />
             </button>
+            <button v-if="auth.isAdmin" class="icon-btn" aria-label="支持作者" @click="support.open()">
+              <AppIcon name="heart" :size="20" />
+            </button>
             <router-link to="/inbox" class="icon-btn" aria-label="通知">
               <AppIcon name="bell" :size="21" />
               <span v-if="unread > 0" class="unread-dot">{{ unread > 9 ? '9+' : unread }}</span>

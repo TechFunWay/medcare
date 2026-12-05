@@ -81,7 +81,9 @@ func runDailySummary() {
                 continue
             }
             localDate := todayIn(book.Timezone)
-            createSummaryJob(db, book.ID, pref.UserID, 0, ChannelInApp, localDate, now)
+            if pref.InAppNotifyEnabled {
+                createSummaryJob(db, book.ID, pref.UserID, 0, ChannelInApp, localDate, now)
+            }
             var channels []NotificationChannel
             db.Where("user_id = ? AND enabled = ? AND archived_at IS NULL AND status = ?", pref.UserID, true, "active").Find(&channels)
             for _, ch := range channels {

@@ -12,6 +12,7 @@ func createReminderPref(t *testing.T, db *gorm.DB, pref UserPreference) {
 	lead := pref.LeadReminderEnabled
 	due := pref.DueReminderEnabled
 	overdue := pref.OverdueReminderEnabled
+	inapp := pref.InAppNotifyEnabled
 	if err := db.Create(&pref).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -19,6 +20,7 @@ func createReminderPref(t *testing.T, db *gorm.DB, pref UserPreference) {
 		"lead_reminder_enabled":    lead,
 		"due_reminder_enabled":     due,
 		"overdue_reminder_enabled": overdue,
+		"in_app_notify_enabled":    inapp,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +51,7 @@ func setupReminderToggleDB(t *testing.T) (*gorm.DB, DoseEvent, BookMember) {
 
 func TestEnsureEventJobsRespectsReminderToggles(t *testing.T) {
 	db, event, _ := setupReminderToggleDB(t)
-	pref := UserPreference{UserID: 1, Timezone: BeijingTimezone, LeadReminderEnabled: false, DueReminderEnabled: true, OverdueReminderEnabled: false, LeadMinutes: 10, OverdueFirstMinutes: 15, OverdueRepeatMinutes: 60}
+	pref := UserPreference{UserID: 1, Timezone: BeijingTimezone, LeadReminderEnabled: false, DueReminderEnabled: true, OverdueReminderEnabled: false, InAppNotifyEnabled: true, LeadMinutes: 10, OverdueFirstMinutes: 15, OverdueRepeatMinutes: 60}
 	createReminderPref(t, db, pref)
 
 	ensureEventJobs(db, event)
@@ -64,7 +66,7 @@ func TestEnsureEventJobsRespectsReminderToggles(t *testing.T) {
 
 func TestRefreshMemberReminderJobsRebuildsEnabledKinds(t *testing.T) {
 	db, event, _ := setupReminderToggleDB(t)
-	pref := UserPreference{UserID: 1, Timezone: BeijingTimezone, LeadReminderEnabled: true, DueReminderEnabled: false, OverdueReminderEnabled: true, LeadMinutes: 10, OverdueFirstMinutes: 15, OverdueRepeatMinutes: 60}
+	pref := UserPreference{UserID: 1, Timezone: BeijingTimezone, LeadReminderEnabled: true, DueReminderEnabled: false, OverdueReminderEnabled: true, InAppNotifyEnabled: true, LeadMinutes: 10, OverdueFirstMinutes: 15, OverdueRepeatMinutes: 60}
 	createReminderPref(t, db, pref)
 	now := nowUTC()
 	jobs := []NotificationJob{
@@ -97,7 +99,7 @@ func TestRunOverdueRemindersSkipsDisabled(t *testing.T) {
 	if err := db.Save(&event).Error; err != nil {
 		t.Fatal(err)
 	}
-	pref := UserPreference{UserID: 1, Timezone: BeijingTimezone, LeadReminderEnabled: true, DueReminderEnabled: true, OverdueReminderEnabled: false, LeadMinutes: 10, OverdueFirstMinutes: 15, OverdueRepeatMinutes: 60}
+	pref := UserPreference{UserID: 1, Timezone: BeijingTimezone, LeadReminderEnabled: true, DueReminderEnabled: true, OverdueReminderEnabled: false, InAppNotifyEnabled: true, LeadMinutes: 10, OverdueFirstMinutes: 15, OverdueRepeatMinutes: 60}
 	createReminderPref(t, db, pref)
 	oldDB := realtimeDB
 	realtimeDB = db
@@ -139,5 +141,28 @@ func TestReminderKindEnabled(t *testing.T) {
 	}
 	if reminderKindEnabled(pref, JobOverdue1) || reminderKindEnabled(pref, JobReminderBatch) {
 		t.Fatal("超时提醒应关闭")
+	}
+}
+
+// 关闭站内通知后，提前/到时提醒只落外部渠道，不再写站内任务。
+func TestEnsureEventJobsSkipsInAppWhenDisabled(t *testing.T) {
+	db, event, _ := setupReminderToggleDB(t)
+	if err := db.Create(&NotificationChannel{UserID: 1, Type: ChannelDingTalk, Name: "钉钉", Enabled: true, Status: "active", ConfigEncrypted: "unused"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	createReminderPref(t, db, UserPreference{UserID: 1, Timezone: BeijingTimezone, LeadReminderEnabled: true, DueReminderEnabled: true, OverdueReminderEnabled: true, InAppNotifyEnabled: false, LeadMinutes: 10, OverdueFirstMinutes: 15, OverdueRepeatMinutes: 60})
+
+	ensureEventJobs(db, event)
+	var jobs []NotificationJob
+	if err := db.Find(&jobs).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range jobs {
+		if j.ChannelType == ChannelInApp {
+			t.Fatalf("关闭站内开关后不应生成站内任务: %+v", jobs)
+		}
+	}
+	if len(jobs) != 2 {
+		t.Fatalf("应只剩钉钉 lead+due 两条: %+v", jobs)
 	}
 }

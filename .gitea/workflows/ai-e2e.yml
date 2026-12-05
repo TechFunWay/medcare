@@ -1,0 +1,37 @@
+# 用药管理 · 真实 AI 识别每日巡检（Gitea Actions）
+#
+# 目的：每天用真实 AI 供应商跑一次处方识别全链路，尽早发现各家接口/模型变更。
+# 需要配置仓库 Secrets：
+#   E2E_AI_BASE_URL   例如 https://api.xiaomimimo.com/v1
+#   E2E_AI_API_KEY    测试用 API Key
+#   E2E_AI_MODEL      支持视觉的模型名，例如 mimo-v2.6-flash
+# 未配置 Key 时，e2e 中的 TC-117 会自动跳过，其余接口/界面用例照常执行。
+#
+# 说明：界面用例需要 playwright，CI 默认不装，会标记跳过；接口链路与真实 AI 识别会执行。
+name: AI 识别每日巡检
+on:
+  schedule:
+    # 每天 UTC 20:00 = 北京时间次日 04:00
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+
+jobs:
+  ai-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: 安装前端依赖
+        working-directory: web
+        run: npm ci
+      - name: 跑端到端用例（含真实 AI 识别）
+        env:
+          E2E_AI_BASE_URL: ${{ secrets.E2E_AI_BASE_URL }}
+          E2E_AI_API_KEY: ${{ secrets.E2E_AI_API_KEY }}
+          E2E_AI_MODEL: ${{ secrets.E2E_AI_MODEL }}
+        run: ./scripts/e2e-test.sh 18980

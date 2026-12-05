@@ -494,6 +494,8 @@ type UserPreference struct {
     DailySummaryTime               string `gorm:"size:5;not null;default:21:00" json:"daily_summary_time"`
     IncludeLocationInNotifications bool   `gorm:"not null;default:true" json:"include_location_in_notifications"`
     IncludeNotesInNotifications    bool   `gorm:"not null;default:false" json:"include_notes_in_notifications"`
+    // InAppNotifyEnabled 是否写站内消息（消息中心与铃铛未读）；关闭后提醒只走邮件/钉钉/飞书等外部渠道。
+    InAppNotifyEnabled    bool     `gorm:"not null;default:true" json:"in_app_notify_enabled"`
     // LowStockNotifyEnabled 库存低于阈值或缺货时是否经消息渠道提醒。
     LowStockNotifyEnabled bool      `gorm:"not null;default:true" json:"low_stock_notify_enabled"`
     ThemeMode             string    `gorm:"size:16;not null;default:system" json:"theme_mode"`

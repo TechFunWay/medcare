@@ -1,0 +1,41 @@
+# 用药管理 CI（Gitea Actions）
+# 触发：push 到 main / 打 tag。运行后端静态检查 + 测试 + 前端类型检查与构建。
+# 发布流水线（多平台二进制、Docker、fpk）仍走本地 `make build-all` / `make fnpack`，
+# 需要远程发布时在 runner 上追加调用 scripts/build-all.sh 并上传 release/<version>/ 产物。
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - name: go vet
+        working-directory: server
+        run: go vet ./...
+      - name: go test
+        working-directory: server
+        run: go test ./... -count=1
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci
+      - name: Type check
+        working-directory: web
+        run: npx vue-tsc --noEmit
+      - name: Build
+        working-directory: web
+        run: npm run build
