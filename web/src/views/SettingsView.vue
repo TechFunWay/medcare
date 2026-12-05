@@ -41,6 +41,7 @@
         <div class="field-row"><div class="field"><label>首次逾期（分钟）</label><input v-model.number="pref.overdue_first_minutes" type="number" min="1" max="240" class="input" /></div><div class="field"><label>未完成重复提醒</label><SheetSelect v-model.number="pref.overdue_repeat_minutes" placeholder="提醒间隔" :options="repeatOptions" /></div></div>
         <p class="tiny muted" style="margin:-4px 0 10px">没按时吃药就按这个间隔一直提醒，直到点「完成」为止。</p>
       </template>
+      <div class="field reminder-toggle"><div><label style="margin:0">站内通知</label><p class="tiny muted">站内消息中心与铃铛未读；关闭后提醒只发邮件/钉钉/飞书等外部渠道</p></div><label class="switch"><input v-model="pref.in_app_notify_enabled" type="checkbox" /><span /></label></div>
       <div class="field reminder-toggle"><div><label style="margin:0">每日总结</label><p class="tiny muted">每天汇总完成、漏服与调整情况</p></div><label class="switch"><input v-model="pref.daily_summary_enabled" type="checkbox" /><span /></label></div>
       <div v-if="pref.daily_summary_enabled" class="field"><label>每日总结时间</label><TimeField v-model="pref.daily_summary_time" placeholder="选择时间" /></div>
       <div class="field" style="display:flex;justify-content:space-between;align-items:center"><label style="margin:0">提醒中包含地点</label><label class="switch"><input v-model="pref.include_location_in_notifications" type="checkbox" /><span /></label></div>
@@ -245,7 +246,7 @@ const repeatOptions = [
   { value: 1, label: '每 1 分钟' }, { value: 2, label: '每 2 分钟' }, { value: 5, label: '每 5 分钟' },
   { value: 10, label: '每 10 分钟' }, { value: 15, label: '每 15 分钟' }, { value: 30, label: '每 30 分钟' }, { value: 60, label: '每 60 分钟' },
 ]
-const pref = reactive<any>({ lead_reminder_enabled: true, due_reminder_enabled: true, overdue_reminder_enabled: true, lead_minutes: 10, overdue_first_minutes: 15, overdue_repeat_minutes: 60, overdue_max_repeats: 2, daily_summary_enabled: true, daily_summary_time: '21:00', include_location_in_notifications: true, include_notes_in_notifications: false, low_stock_notify_enabled: true })
+const pref = reactive<any>({ lead_reminder_enabled: true, due_reminder_enabled: true, overdue_reminder_enabled: true, in_app_notify_enabled: true, lead_minutes: 10, overdue_first_minutes: 15, overdue_repeat_minutes: 60, overdue_max_repeats: 2, daily_summary_enabled: true, daily_summary_time: '21:00', include_location_in_notifications: true, include_notes_in_notifications: false, low_stock_notify_enabled: true })
 const smtp = reactive<any>({ smtp_host: '', smtp_port: 587, smtp_security: 'starttls', smtp_username: '', smtp_password: '', from_address: '', from_name: '用药管理', public_base_url: '' })
 const ai = reactive<any>({ enabled: false, provider_type: '', provider_name: '', base_url: '', model: '', api_key: '', timeout_seconds: 60, has_key: false })
 // 市面常见、提供 OpenAI 兼容接口的 AI 服务商。选一项会自动填 Base URL 与常用模型，

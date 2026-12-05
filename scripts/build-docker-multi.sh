@@ -12,7 +12,7 @@ BUILD_TIME="$(date +%Y-%m-%dT%H:%M:%S)"
 GIT_COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 # 发行目录统一带 v 前缀（与 build-all.sh、fpk 产物一致）
 OUTPUT_DIR="release/v$VERSION"
-OUTPUT_FILE="$OUTPUT_DIR/techfunway-medcare-v$VERSION-multiarch.oci.tar"
+OUTPUT_FILE="$OUTPUT_DIR/techfunway-medcare-v$VERSION-docker-multiarch.oci.tar"
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "Error: Docker is required to build the multi-platform image."

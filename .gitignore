@@ -62,3 +62,8 @@ tmp/*
 # AI 工具本地目录
 .zcode/
 .mimocode/
+
+# 发行目录那套界面截图画廊不入库（2026-12-05 用户定调，全部应用统一）：
+# README 引用的展示图以 docs/screenshots/ 为准，那份才跟踪。
+# 必须写成 /screenshots/（只锚定根目录），否则连 docs/screenshots/ 一起被忽略。
+/screenshots/

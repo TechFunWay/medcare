@@ -1439,7 +1439,9 @@ func handleRemindEvent(db *gorm.DB) gin.HandlerFunc {
                 if !member.IsCareRecipient && !memberHasPermission(member, PermTodayRecord) {
                     continue
                 }
+                if getPreferences(tx, member.UserID).InAppNotifyEnabled {
                 createNotificationJob(tx, ev.BookID, member.UserID, 0, ChannelInApp, &ev.ID, JobRemind, nowUTC(), payload)
+            }
                 var channels []NotificationChannel
                 tx.Where("user_id = ? AND enabled = ? AND archived_at IS NULL AND status = ?", member.UserID, true, "active").Find(&channels)
                 for _, ch := range channels {
@@ -1588,78 +1590,33 @@ func handleStartEvent(db *gorm.DB) gin.HandlerFunc {
 }
 
 func handleCompleteEvent(db *gorm.DB) gin.HandlerFunc {
-    return func(c *gin.Context) {
-        if !requireCanRecord(c) {
-            response.ErrorForbidden(c, "管理员没有把「用药记录 · 点完成」的权限给你，打卡请找管理员在「成员与权限」里开通")
-            return
-        }
-        id, ok := parseUintParam(c, "id")
-        if !ok {
-            return
-        }
-        var in struct {
-            Version       uint   `json:"version"`
-            DeductStock   *bool  `json:"deduct_stock"`
-            AllowShortage bool   `json:"allow_shortage"`
-            Note          string `json:"note"`
-        }
-        _ = c.ShouldBindJSON(&in)
-        var ev DoseEvent
-        var allocations []StockAllocation
-        var shortage float64
-        var resultMedicine Medicine
-        err := db.Transaction(func(tx *gorm.DB) error {
-            if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND book_id = ?", id, contextBookID(c)).First(&ev).Error; err != nil {
-                return err
-            }
-            if ev.Status == EventDone {
-                return nil
-            }
-            if ev.Status == EventSkipped {
-                return ErrInvalidTransition
-            }
-            if in.Version > 0 && in.Version != ev.Version {
-                return ErrVersionConflict
-            }
-            wasMissed := ev.Status == EventMissed || ev.WasMissed
-            deduct := true
-            if in.DeductStock != nil {
-                deduct = *in.DeductStock
-            }
-            if deduct {
-                book, _ := getBook(tx, ev.BookID)
-                var err error
-                allocations, shortage, err = deductFEFO(tx, ev.BookID, ev.MedicineID, ev.DoseAmount, ev.ID, todayIn(book.Timezone), currentUserID(c))
-                if err != nil {
-                    return err
-                }
-                if shortage > 0 && !in.AllowShortage {
-                    return ErrStockShortage
-                }
-            }
-            now := nowUTC()
-            ev.Status = EventDone
-            ev.CompletedAt = &now
-            ev.CompletedBy = uintPtr(currentUserID(c))
-            if ev.Type == "infusion" {
-                ev.ActualEndAt = &now
-            }
-            // 打卡不带备注时保留已有备注（可能先经 /note 接口写过），
-            // 不要无条件覆盖成空串。
-            if in.Note != "" {
-                ev.Note = in.Note
-            }
-            ev.WasMissed = wasMissed
-            ev.StockShortage = shortage > 0
-            ev.Version++
-            ev.UpdatedAt = now
-            if err := tx.Save(&ev).Error; err != nil {
-                return err
-            }
-            cancelEventJobs(tx, ev.ID)
-            _ = tx.Where("id = ? AND book_id = ?", ev.MedicineID, ev.BookID).First(&resultMedicine).Error
-            return nil
-        })
+	return func(c *gin.Context) {
+		if !requireCanRecord(c) {
+			response.ErrorForbidden(c, "管理员没有把「用药记录 · 点完成」的权限给你，打卡请找管理员在「成员与权限」里开通")
+			return
+		}
+		id, ok := parseUintParam(c, "id")
+		if !ok {
+			return
+		}
+		var in completeEventInput
+		_ = c.ShouldBindJSON(&in)
+		var ev DoseEvent
+		var allocations []StockAllocation
+		var shortage float64
+		var resultMedicine Medicine
+		err := db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND book_id = ?", id, contextBookID(c)).First(&ev).Error; err != nil {
+				return err
+			}
+			var err error
+			allocations, shortage, err = completeEventCore(tx, &ev, in, currentUserID(c))
+			if err != nil {
+				return err
+			}
+			_ = tx.Where("id = ? AND book_id = ?", ev.MedicineID, ev.BookID).First(&resultMedicine).Error
+			return nil
+		})
         if err != nil {
             writeError(c, err)
             return

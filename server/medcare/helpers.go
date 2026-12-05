@@ -313,7 +313,7 @@ func getPreferences(db *gorm.DB, userID uint) UserPreference {
     if v, err := sysconfig.GetConfig(db, "medcare_default_theme_brand", 0); err == nil && v != "" {
         brandDefault = v
     }
-    pref = UserPreference{UserID: userID, Timezone: BeijingTimezone, ThemeMode: modeDefault, ThemeBrand: brandDefault, LeadMinutes: 10, LeadReminderEnabled: true, DueReminderEnabled: true, OverdueReminderEnabled: true, OverdueFirstMinutes: 15, OverdueRepeatMinutes: 60, OverdueMaxRepeats: 2, DailySummaryEnabled: true, DailySummaryTime: "21:00", IncludeLocationInNotifications: true, LowStockNotifyEnabled: true}
+    pref = UserPreference{UserID: userID, Timezone: BeijingTimezone, ThemeMode: modeDefault, ThemeBrand: brandDefault, LeadMinutes: 10, LeadReminderEnabled: true, DueReminderEnabled: true, OverdueReminderEnabled: true, OverdueFirstMinutes: 15, OverdueRepeatMinutes: 60, OverdueMaxRepeats: 2, DailySummaryEnabled: true, DailySummaryTime: "21:00", IncludeLocationInNotifications: true, InAppNotifyEnabled: true, LowStockNotifyEnabled: true}
     db.Create(&pref)
     return pref
 }
@@ -362,9 +362,18 @@ func trimRunes(s string, max int) string {
     return string(r[:max])
 }
 
+// clockNow 是 nowUTC 的可注入时钟：只有测试会替换它（模拟跨分钟调度），
+// 生产路径永远是 nil，行为与 time.Now 完全一致。
+var clockNow func() time.Time
+
 // nowUTC 统一使用 UTC 写库与比较：SQLite 里时间按文本比较，
 // 混用本地时区与 UTC 会让「未来/过去」判断出错。
-func nowUTC() time.Time { return time.Now().UTC() }
+func nowUTC() time.Time {
+	if clockNow != nil {
+		return clockNow().UTC()
+	}
+	return time.Now().UTC()
+}
 
 func intPtr(v int) *int    { return &v }
 func uintPtr(v uint) *uint { return &v }

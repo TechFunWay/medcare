@@ -920,6 +920,7 @@ func handleUpdatePreferences(db *gorm.DB) gin.HandlerFunc {
             LeadReminderEnabled    *bool `json:"lead_reminder_enabled"`
             DueReminderEnabled     *bool `json:"due_reminder_enabled"`
             OverdueReminderEnabled *bool `json:"overdue_reminder_enabled"`
+            InAppNotifyEnabled     *bool `json:"in_app_notify_enabled"`
         }
         if err := c.ShouldBindJSON(&payload); err != nil {
             response.ErrorBadRequest(c, "参数无效")
@@ -939,6 +940,9 @@ func handleUpdatePreferences(db *gorm.DB) gin.HandlerFunc {
         }
         if payload.OverdueReminderEnabled != nil {
             pref.OverdueReminderEnabled = *payload.OverdueReminderEnabled
+        }
+        if payload.InAppNotifyEnabled != nil {
+            pref.InAppNotifyEnabled = *payload.InAppNotifyEnabled
         }
         if in.OverdueFirstMinutes >= 5 && in.OverdueFirstMinutes <= 240 {
             pref.OverdueFirstMinutes = in.OverdueFirstMinutes

@@ -6,7 +6,12 @@
         <h1>{{ dateTitle }}</h1>
         <p>{{ weekdayLabel }} · {{ isToday ? '今天' : '当天' }}有 {{ dashboard?.summary?.total || 0 }} 项用药<template v-if="medSummary">：{{ medSummary }}</template></p>
       </div>
-      <button class="icon-btn" aria-label="刷新" @click="load"><AppIcon name="refresh" :size="20" /></button>
+      <div class="head-actions">
+        <button v-if="canRecord && backfillItems.length" class="btn btn-primary btn-sm" @click="openBackfill">
+          <AppIcon name="check" :size="15" />补记 {{ backfillItems.length }} 项
+        </button>
+        <button class="icon-btn" aria-label="刷新" @click="load()"><AppIcon name="refresh" :size="20" /></button>
+      </div>
     </div>
 
     <section class="card progress-card">
@@ -39,8 +44,12 @@
       </button>
     </div>
 
-    <div v-if="loading" class="card muted">加载中…</div>
-    <template v-else>
+    <!-- 刷新时不要把整块内容换成「加载中…」：那样列表会被销毁重建，
+         页面高度塌下去，浏览器的滚动位置直接归零——过去补记时每点一条
+         就要重新滑回下面找下一条，就是这个原因。
+         只有第一次进入（还没有数据）才显示加载提示。 -->
+    <div v-if="loading && !dashboard" class="card muted">加载中…</div>
+    <template v-if="!loading || dashboard">
       <section v-if="filteredOverdue.length" class="section">
         <div class="section-head"><h2 style="color:var(--mc-danger)">超时 {{ filteredOverdue.length }} 项</h2><span class="tiny muted">完成后可撤销</span></div>
         <div class="list">
@@ -165,6 +174,53 @@
     </template>
 
     <Teleport to="body">
+      <!-- 批量补记：把过去某天没点「完成」的用药一次补齐，省得一条条点、条条刷新 -->
+      <div v-if="backfillOpen" class="sheet-backdrop" @click.self="backfillOpen = false">
+        <section class="sheet" role="dialog" aria-modal="true">
+          <div class="sheet-grab" />
+          <div class="sheet-head">
+            <div>
+              <div class="eyebrow">{{ dateTitle }}</div>
+              <h2>补记用药</h2>
+            </div>
+            <button class="icon-btn" aria-label="关闭" @click="backfillOpen = false"><AppIcon name="close" /></button>
+          </div>
+          <div class="sheet-body">
+            <p class="tiny muted backfill-hint">
+              这天有 {{ backfillItems.length }} 项还没点「完成」，是当时没来得及补上吗？勾选后一次补齐，库存照常扣减。
+            </p>
+            <div class="backfill-list">
+              <button type="button" class="backfill-all" @click="toggleBackfillAll">
+                <span class="backfill-box" :class="{ on: backfillAllChecked }" aria-hidden="true"><AppIcon v-if="backfillAllChecked" name="check" :size="13" /></span>
+                <span class="backfill-all-text">{{ backfillAllChecked ? '取消全选' : '全选' }}</span>
+                <span class="tiny muted">已选 {{ backfillSelected }} / {{ backfillItems.length }}</span>
+              </button>
+              <button
+                v-for="ev in backfillItems"
+                :key="ev.id"
+                type="button"
+                class="backfill-row"
+                :class="{ on: backfillIds.includes(ev.id) }"
+                @click="toggleBackfill(ev.id)"
+              >
+                <span class="backfill-box" :class="{ on: backfillIds.includes(ev.id) }" aria-hidden="true"><AppIcon v-if="backfillIds.includes(ev.id)" name="check" :size="13" /></span>
+                <span class="backfill-row-main">
+                  <span class="backfill-row-title">{{ ev.medicine_name || '药品已删除' }}</span>
+                  <span class="backfill-row-sub">{{ ev.local_time }} · {{ ev.dose_amount }} {{ ev.dose_unit }}<template v-if="ev.plan_title"> · {{ ev.plan_title }}</template></span>
+                </span>
+                <span class="badge" :class="ev.status === 'missed' ? 'missed' : 'pending'">{{ ev.status === 'missed' ? '漏服' : '未完成' }}</span>
+              </button>
+            </div>
+            <div class="sheet-foot">
+              <button type="button" class="btn btn-outline btn-block" @click="backfillOpen = false">取消</button>
+              <button class="btn btn-primary btn-block" :disabled="backfilling || !backfillSelected" @click="submitBackfill()">
+                {{ backfilling ? '补记中…' : `补记 ${backfillSelected} 项` }}
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
       <div v-if="actionEvent" class="sheet-backdrop" @click.self="actionEvent = null">
         <section class="sheet" role="dialog" aria-modal="true">
           <div class="sheet-grab" />
@@ -257,12 +313,98 @@ const statusFilters = [
   { value: 'skipped', label: '已跳过' },
   { value: 'missed', label: '漏服' },
 ]
+
+// ---------- 补记（过去某天一次性把没点「完成」的用药补齐） ----------
+// 场景：某天临时有事没来得及点「完成」，事后翻到那一天补记。
+// 过去一天一条条点很折磨：点一次刷新一次、页面还跳回顶部，得重新滑下来找下一条。
+const backfillOpen = ref(false)
+const backfillIds = ref<number[]>([])
+const backfilling = ref(false)
+
+// 补记候选：翻到的不是今天时，当天还没点「完成」的用药（仍待完成或已判漏服）。
+const backfillItems = computed(() => {
+  if (isToday.value) return []
+  return allEvents.value.filter((ev) => ev.status === 'pending' || ev.status === 'missed')
+})
+const backfillSelected = computed(() => backfillIds.value.length)
+const backfillAllChecked = computed(() => backfillItems.value.length > 0 && backfillSelected.value === backfillItems.value.length)
+
+function openBackfill() {
+  // 默认全选：绝大多数情况就是「这天该吃的都吃了」。
+  backfillIds.value = backfillItems.value.map((ev) => ev.id)
+  backfillOpen.value = true
+}
+function toggleBackfill(id: number) {
+  const i = backfillIds.value.indexOf(id)
+  if (i >= 0) backfillIds.value.splice(i, 1)
+  else backfillIds.value.push(id)
+}
+function toggleBackfillAll() {
+  backfillIds.value = backfillAllChecked.value ? [] : backfillItems.value.map((ev) => ev.id)
+}
+
+/**
+ * 批量补记：一次请求交给服务端逐条处理，前端只刷新一次。
+ * 失败分两类：库存不足/仅剩过期批次可以「仍要补记」，其余（如状态不允许）只提示不重试。
+ */
+async function submitBackfill(allowShortage = false) {
+  if (!book.currentId || backfilling.value) return
+  const ids = backfillIds.value.slice()
+  if (!ids.length) return
+  backfilling.value = true
+  try {
+    const res = await eventApi.batchComplete(book.currentId, ids, { deduct_stock: true, allow_shortage: allowShortage })
+    const data = res.data?.data || {}
+    const failed: any[] = (data.results || []).filter((r: any) => !r.ok)
+    const completed = Number(data.completed || 0)
+    // 库存类失败可以带着「仍要补记」再试一次（服务端会按现有库存扣减并记缺口）。
+    const stockIssues = failed.filter((r: any) => r.code === 2002 || r.code === 2003)
+    if (stockIssues.length && !allowShortage) {
+      backfilling.value = false
+      const ok = await ui.confirm({
+        title: '库存不足',
+        message: `${stockIssues.length} 项库存不足或仅剩过期批次，是否仍要补记？会按现有库存扣减并记录缺口。`,
+        confirmText: '仍要补记',
+      })
+      if (ok) await submitBackfill(true)
+      else await load()
+      return
+    }
+    if (completed > 0 && !failed.length) ui.showToast(`已补记 ${completed} 项`)
+    else if (completed > 0) ui.showToast(`已补记 ${completed} 项，${failed.length} 项未成功`)
+    else ui.showToast(failed[0]?.message || '补记失败', 'error')
+    backfillOpen.value = false
+    backfillIds.value = []
+    await load()
+  } catch (e: any) {
+    ui.showToast(e?.response?.data?.message || '补记失败', 'error')
+  } finally {
+    backfilling.value = false
+  }
+}
 function eventTs(ev: DoseEvent): number {
   const t = Date.parse(ev.scheduled_at || '')
   if (!Number.isNaN(t)) return t
   const d = (ev as any).local_date || ''
   const tm = (ev as any).local_time || '00:00'
   return Date.parse(d + 'T' + tm + ':00+08:00')
+}
+
+// ---------- 滚动位置保持 ----------
+// 打卡 / 补记之后要重新拉一遍数据（库存、完成数都会变），但页面不该跳。
+// 刷新前记住 window.scrollY，回来后还原；期间页面高度塌过一下也没关系，
+// 还原用的是绝对像素位置，不是相对视口。
+function scrollY(): number {
+  return typeof window === 'undefined' ? 0 : window.scrollY || window.pageYOffset || 0
+}
+function restoreScroll(y: number): void {
+  if (typeof window === 'undefined' || !y) return
+  // 等一帧再还原：DOM 更新完、页面高度恢复后位置才是有效的。
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
+      window.scrollTo({ top: y, behavior: 'auto' })
+    })
+  })
 }
 function eventStatus(ev: DoseEvent): string {
   if (ev.status === 'done') return 'done'
@@ -420,10 +562,20 @@ function statusLabel(ev: DoseEvent) {
   if (s === 'due') return '进行中'
   return '超时'
 }
-function selectDate(d: string) { date.value = d; load() }
-async function load() {
+// 换日期：内容整套换掉，回到顶部，不用保留上一页的滚动位置。
+function selectDate(d: string) { date.value = d; load({ keepScroll: false }) }
+/**
+ * 拉取某一天的安排。
+ * keepScroll 默认 true：打卡、补记这类「原地更新」要保持滚动位置，
+ * 页面不能跳回顶部（否则每点一条就得重新滑回去找下一条）。
+ * 换日期、换用药本时传 false，内容整套换掉了就该回到顶部。
+ */
+async function load(opts: { keepScroll?: boolean } = {}) {
   if (!book.currentId) return
   const seq = ++loadingSeq
+  // 刷新前记下滚动位置，回来后还原：打卡、补记之后页面不要跳回顶部，
+  // 否则用户刚点完一条就得重新滑回原处找下一条。
+  const keep = opts.keepScroll === false ? 0 : scrollY()
   loading.value = true
   try {
     // 库存提醒属于「药品与库存 · 查看」，没有这一格时不请求，今日页照常能看。
@@ -435,6 +587,7 @@ async function load() {
     dashboard.value = dash.data?.data || null
     const a = alertRes?.data?.data || {}
     alerts.value = [...(a.low_stock || []), ...(a.expiring || []), ...(a.expired || [])]
+    if (keep) restoreScroll(keep)
   } catch (e: any) {
     ui.showToast(e?.response?.data?.message || '读取今日安排失败', 'error')
   } finally { if (seq === loadingSeq) loading.value = false }
@@ -572,7 +725,8 @@ onMounted(() => {
   clockTimer = window.setInterval(() => { nowTs.value = Date.now() }, 30000)
 })
 onUnmounted(() => { if (clockTimer) window.clearInterval(clockTimer) })
-watch(() => book.currentId, load)
+// 换用药本：内容整套换掉，回到顶部。
+watch(() => book.currentId, () => load({ keepScroll: false }))
 </script>
 
 <style scoped>
@@ -645,4 +799,27 @@ watch(() => book.currentId, load)
 .status-chip.active { border-color: var(--mc-primary); background: var(--mc-primary-soft); color: var(--mc-primary-strong); }
 .status-chip.overdue.active, .status-chip.missed.active { border-color: var(--mc-danger); background: var(--mc-danger-soft); color: var(--mc-danger); }
 .status-chip.due.active { border-color: var(--mc-info); background: var(--mc-info-soft); color: var(--mc-info); }
+
+/* ---------- 批量补记弹层 ---------- */
+/* 手机端优先紧凑：一行一条，勾选框 20px，整行可点（不用精确点中小方块）。 */
+.backfill-hint { margin-bottom: 8px; line-height: 1.6; }
+.backfill-list { display: flex; flex-direction: column; gap: 6px; }
+.backfill-all, .backfill-row {
+  display: flex; align-items: center; gap: 9px; width: 100%; text-align: left;
+  padding: 8px 10px; border: 1px solid var(--mc-border); border-radius: 11px;
+  background: var(--mc-surface); color: var(--mc-text);
+}
+.backfill-all { position: sticky; top: 0; z-index: 2; background: var(--mc-surface-2); font-size: 13px; font-weight: 700; }
+.backfill-row.on { border-color: var(--mc-primary); background: var(--mc-primary-soft); }
+.backfill-box {
+  flex: 0 0 auto; width: 20px; height: 20px; border-radius: 6px;
+  border: 1.5px solid var(--mc-border); background: var(--mc-surface);
+  display: inline-flex; align-items: center; justify-content: center; color: #fff;
+}
+.backfill-box.on { background: var(--mc-primary); border-color: var(--mc-primary); }
+.backfill-all-text { flex: 1 1 auto; min-width: 0; }
+.backfill-row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.backfill-row-title { font-size: 13.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.backfill-row-sub { font-size: 11px; color: var(--mc-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.backfill-row .badge { flex: 0 0 auto; }
 </style>

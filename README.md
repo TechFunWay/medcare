@@ -101,6 +101,301 @@
 - 手机端：底部标签栏、底部弹层、自定义日期/时间/选择器、PWA 可安装；
 - 全应用禁止浏览器原生弹窗与原生日期/时间选择器。
 
+## 界面截图
+
+今日页一屏看完当天所有安排，进度、库存、到没到点一眼就清楚：
+
+| 今日页（手机） | 今日页（桌面） | 批量补记（v0.5.0） |
+|---|---|---|
+| ![今日页](docs/screenshots/demo/02-today.png) | ![桌面今日页](docs/screenshots/demo/20-desktop-today.png) | ![批量补记](docs/screenshots/demo/24-backfill-sheet.png) |
+
+| 药品与库存 | 用药计划 | 依从性统计 |
+|---|---|---|
+| ![药品](docs/screenshots/demo/08-medicines.png) | ![计划](docs/screenshots/demo/05-plans.png) | ![统计](docs/screenshots/demo/10-stats.png) |
+
+> 截图里的账号与用药数据均为虚构示例，不含任何真实用药信息。完整逐页截图见 [docs/README.md](docs/README.md)。
+
+## 安装与使用（零基础照着做）
+
+### 0. 先搞懂一件事：它是网页服务
+
+**这个程序没有桌面窗口，也不是双击就弹界面的软件。** 它启动后会在你的电脑上开一个「网站」，你用**浏览器**访问就能用。
+
+- 启动时弹出的**黑色命令行窗口就是服务本身**，用的时候别关它——关掉窗口，网站就停了。
+- 双击 `medcare.exe` 之所以「没反应」，是因为它是**后台服务**，不带界面；请用下面 Windows 一节的 `启动.bat`，或手动在命令行里启动。
+- 第一次打开要**注册**，第一个注册的账号自动成为**管理员（超级管理员）**；家人再各自注册账号、被邀请进同一个「用药本」一起照看。
+
+> ⚠️ **必须知道的一个坑**：本机压缩包里，前端网页放在 `www` 文件夹里，而程序默认在当前目录找网页。
+> 所以启动时**一定要带上 `-web-dir ./www`**（Windows 写 `-web-dir .\www`），否则会「能启动、但浏览器打开是 404 白页」。
+> 下面每一处命令都替你带好了，照抄即可。
+
+### 1. 选一种安装方式
+
+| 你的情况 | 用哪个方式 | 一句话理由 |
+|---|---|---|
+| 有一台飞牛 NAS | [飞牛 fnOS](#6-方式五飞牛-fnos应用中心安装包) | 点几下装好，开机自启，手机随时访问 |
+| 有 Docker（群晖/威联通/服务器/自己电脑） | [Docker](#5-方式四docker推荐-nas--服务器) | 一条命令，升级方便，数据不丢 |
+| Windows 电脑，不想装任何东西 | [Windows](#2-方式一windows) | 解压即用 |
+| Mac 电脑 | [macOS](#3-方式二macos) | 解压即用 |
+| Linux 服务器 | [Linux](#4-方式三linux) | 解压即用，可配开机自启 |
+
+下载渠道（五种方式都用这里的包）：
+
+| 渠道 | 地址 |
+|---|---|
+| GitHub Releases（推荐） | <https://github.com/TechFunWay/medcare/releases> —— 各平台压缩包、飞牛 `.fpk`、`docker-compose.yml` |
+| Gitee 发行版 | <https://gitee.com/TechFunWay/medcare/releases> —— 国内镜像，产物与 GitHub 一致 |
+| Docker 镜像 | `docker pull techfunways/medcare:latest`（amd64 / arm64 多平台） |
+| 官网介绍页 | <https://techfunway.wycto.cn/fnapp/medcare> |
+
+**文件名怎么读**：`techfunway-medcare-v0.4.0-windows-amd64.zip`
+
+- `windows` / `macos` / `linux` = 系统（`macos` 就是 macOS）
+- `amd64` = Intel/AMD 的 64 位（绝大多数电脑）；`arm64` = ARM 64 位（Apple 芯片 M1/M2/M3/M4、部分 NAS）
+- `.zip` 是 Windows 包，`.tar.gz` 是 macOS / Linux 包，`.fpk` 是飞牛安装包
+- 文件名里的 `v0.4.0` 只是举例，**以 Releases 页面最新版本号为准**
+
+### 2. 方式一：Windows
+
+1. **下载** `techfunway-medcare-v<版本>-windows-amd64.zip`。
+2. **解压**：右键压缩包 → 解压到当前文件夹。**不要在压缩包里直接双击运行**，必须先解压。解压后目录里应该有这两样，**`medcare.exe` 和 `www` 文件夹一个都不能少、不能分开**：
+
+   ```
+   techfunway-medcare-v0.4.0-windows-amd64\
+   ├── medcare.exe     ← 后端服务（含接口）
+   └── www\            ← 前端网页，缺了浏览器只会显示 404
+   ```
+
+3. **推荐做法：做一个启动脚本**（直接解决「双击没反应」和「打开 404」两个坑）。在解压出来的目录里，右键 → 新建 → 文本文档 → 粘贴下面内容 → 保存 → 把文件名连同扩展名改成 `启动.bat` → **以后双击它就能启动**：
+
+   ```bat
+   @echo off
+   cd /d "%~dp0"
+   start "" http://localhost:8913
+   medcare.exe -data-dir .\data -web-dir .\www
+   pause
+   ```
+
+   四行在干什么：`cd /d "%~dp0"` 切到脚本所在目录；`start` 打开浏览器；第三行启动服务（`-data-dir .\data` 把数据存到 `data` 文件夹，`-web-dir .\www` 指定网页目录）；`pause` 让窗口在出错时不闪退，方便看报错。
+
+4. **或者手动启动**：在解压目录的地址栏输入 `cmd` 回车（在该目录打开命令行），然后输入：
+
+   ```bat
+   medcare.exe -data-dir .\data -web-dir .\www
+   ```
+
+   > Windows 里要写 `medcare.exe`，**不要写 `./medcare.exe`**（`./` 是 macOS / Linux 的写法，Windows 会提示「不是内部或外部命令」）。
+5. **成功的样子**：这个应用默认把日志写进 `data\logs`，黑色窗口里可能看不到字，**这是正常的**；打开浏览器能进就是成功了。想看实时日志，就在命令最后加 `-log-console`，窗口会打印 `medcare 0.4.0`、`Access URL: http://localhost:8913`。
+6. **打开使用**：浏览器地址栏输入 <http://localhost:8913>，先点「注册」建管理员账号。
+7. **关闭服务**：在那个黑色窗口按 `Ctrl + C`，或直接关掉窗口。
+8. **让手机也能访问**：见[常见问题](#9-常见问题)里的「手机怎么访问」。
+
+### 3. 方式二：macOS
+
+1. **先看芯片**：苹果菜单 → 关于本机 → 「芯片」一栏。`Apple M1 / M2 / M3 / M4` 下载 `macos-arm64`；`Intel` 下载 `macos-amd64`。
+2. **解压**：双击 `.tar.gz` 自动解压出同名文件夹。
+3. **第一次运行会被系统拦住**（应用未签名，属正常现象）：右键点 `medcare` 文件 → 打开 → 再点「打开」；或在「终端」执行一次 `xattr -d com.apple.quarantine ./medcare`。
+4. **启动**：打开「终端」，`cd` 到解压出来的目录，执行：
+
+   ```bash
+   ./medcare -data-dir ./data -web-dir ./www
+   ```
+
+   > 偷懒写法：在访达里把文件夹拖进终端窗口，会自动填好路径。
+5. **打开使用**：浏览器访问 <http://localhost:8913>。（终端没有字也是正常的，日志在 `data/logs`；想看得更清楚就在命令后加 `-log-console`。）
+
+### 4. 方式三：Linux
+
+1. **看架构**：`uname -m` —— `x86_64` 用 `linux-amd64`，`aarch64` 用 `linux-arm64`。
+2. **解压并赋权**：
+
+   ```bash
+   tar -xzf techfunway-medcare-v<版本>-linux-amd64.tar.gz
+   cd techfunway-medcare-v<版本>-linux-amd64
+   chmod +x medcare      # 不写这步会报 Permission denied
+   ```
+
+3. **前台试跑**：`./medcare -data-dir ./data -web-dir ./www`，浏览器能打开就说明没问题，`Ctrl + C` 停掉。
+4. **后台常驻（systemd）**：新建 `/etc/systemd/system/medcare.service`：
+
+   ```ini
+   [Unit]
+   Description=MedCare 用药管理
+   After=network.target
+   
+   [Service]
+   Type=simple
+   WorkingDirectory=/opt/medcare
+   ExecStart=/opt/medcare/medcare -data-dir /opt/medcare/data -web-dir /opt/medcare/www
+   Restart=always
+   RestartSec=3
+   User=medcare
+   
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now medcare
+   sudo systemctl status medcare      # 看是否 active (running)
+   ```
+
+5. **放行端口**：`sudo ufw allow 8913/tcp`（Debian/Ubuntu）或 `sudo firewall-cmd --add-port=8913/tcp --permanent && sudo firewall-cmd --reload`（CentOS/RHEL）。
+
+### 5. 方式四：Docker（推荐 NAS / 服务器）
+
+1. **先装 Docker**：Windows / macOS 装 [Docker Desktop](https://www.docker.com/products/docker-desktop/)，Linux 用 `curl -fsSL https://get.docker.com | sh`。装完等托盘图标变绿，或 `docker info` 能正常输出再继续。
+2. **推荐用 compose**：发行目录里已经带了一份 `docker-compose.yml`，进入该目录 `docker compose up -d` 即可；下面这份是等价内容，放进一个空目录也行：
+
+   ```yaml
+   services:
+     techfunway-medcare:
+       image: techfunways/medcare:latest
+       container_name: techfunway-medcare
+       ports:
+         - "8913:8913"             # 左边是本机端口，右边是容器内端口，别改右边
+       volumes:
+         - medcare-data:/app/data  # 数据卷：数据库 / 上传 / 日志都在这里
+       environment:
+         - TZ=Asia/Shanghai
+         - ENV=release
+         - DATA_DIR=/app/data
+       command: ["-data-dir", "/app/data", "-web-dir", "./static/dist"]   # 镜像内前端在 static/dist，已替你带好
+       restart: unless-stopped
+   
+   volumes:
+     medcare-data:
+   ```
+
+   ```bash
+   docker compose up -d        # 启动
+   docker compose logs -f      # 看日志，Ctrl+C 退出查看（不会停服务）
+   docker compose down         # 停止（数据在 medcare-data 卷里，不会丢）
+   docker compose pull && docker compose up -d   # 升级
+   ```
+
+   > Docker 镜像里前端放在 `/app/static/dist`，compose 的 `command` 已经写了 `-web-dir ./static/dist`，**不用你操心**；这和本机压缩包放在 `www` 不一样，别搞混。
+3. **或者一条命令**：
+
+   ```bash
+   docker run -d --name techfunway-medcare \
+     -p 8913:8913 \
+     -v medcare-data:/app/data \
+     -e TZ=Asia/Shanghai -e ENV=release -e DATA_DIR=/app/data \
+     --restart unless-stopped \
+     techfunways/medcare:latest
+   ```
+
+4. **端口被占用**：改冒号**左边**的数字，例如 `-p 18913:8913`，然后访问 `http://localhost:18913`。改右边（容器内端口）会导致打不开，这是最常见的错误。
+5. **数据在哪**：用的是命名卷 `medcare-data`，`docker volume inspect medcare-data` 能看到宿主机实际路径。**删容器不丢数据，删卷才丢。**
+
+### 6. 方式五：飞牛 fnOS（应用中心安装包）
+
+1. **看 CPU 架构**：飞牛「系统设置 → 关于」里看处理器。Intel / AMD 选 `x86`，ARM 选 `arm64`。
+2. **下载** `techfunway-medcare_v<版本>_x86.fpk` 或 `techfunway-medcare_v<版本>_arm64.fpk`。
+3. **安装**：飞牛桌面 → 应用中心 → 右上角「手动安装」→ 选择下载的 `.fpk` → 等待完成。
+4. **打开**：装好后桌面出现「用药管理」图标，点开即用。走飞牛统一网关，**不用记端口、不用自己输地址**。
+5. **登录**：可以点「使用飞牛 NAS 登录」，也可以普通账号密码注册登录。
+6. **数据位置**：存在飞牛的应用数据目录（`/vol1/@appdata/techfunway-medcare`），**卸载应用不会删数据**，重装 / 升级都不丢。
+
+### 7. 启动参数逐项说明
+
+用 `medcare.exe -help`（macOS / Linux 用 `./medcare -help`）可以随时看到这张表。
+
+| 参数 | 默认值 | 是干什么的 | 什么时候需要改 |
+|---|---|---|---|
+| `-port` | `8913` | 服务监听哪个端口，就是浏览器地址里 `:` 后面那个数字 | 端口被别的软件占用时改，例如 `-port 18913`，然后访问 `http://localhost:18913` |
+| `-data-dir` | `./data` | **所有数据都放这个文件夹**：数据库、上传的图片、日志 | 想把数据放到别的盘（如 NAS 存储空间、D 盘）时改 |
+| `-web-dir` | `./`（当前目录） | 前端网页所在目录。程序会到这里找 `index.html` | **本机压缩包请显式写 `-web-dir ./www`**，否则打开 404；Docker 镜像内是 `-web-dir ./static/dist`（compose 已带，不用管） |
+| `-upload-dir` | `<数据目录>/uploads` | 单独指定上传文件的存放位置 | 想把附件和数据库分开放（如附件放大容量盘）时改 |
+| `-logmode` | `release` | 日志详细程度；`debug` 会打印每个请求 | 排查问题时临时改成 `debug`，平时别动 |
+| `-rate-limit` | `20` | 未登录接口每分钟最多请求几次，防刷 | 内网自用嫌慢可以设 `0`（不限） |
+| `-cors-origin` | `*` | 允许哪些网址跨域调用接口 | 只在做二次开发、前后端分离部署时需要改 |
+| `-log-retention-days` | `30` | 日志保留几天，超期自动删 | 想留更久就改大；`0` = 永久保留 |
+| `-log-console` | 关（`false`） | 日志是否同时打印到命令行窗口。默认只写文件 | 想在窗口里看启动信息和实时日志就加 `-log-console` |
+| `-device-type` | 空 | 只用于匿名统计里的「部署形态」标签 | 一般不用管 |
+| `-disable-stats` | 关 | 关闭匿名使用统计上报 | 不想上报任何数据时加这个开关 |
+| `-fnos-app` | 关 | 以飞牛统一网关模式运行（走 Unix Socket） | **只在飞牛上由安装包自动加**，手动部署不要用 |
+| `-gateway-socket` | 空 | 飞牛网关 Socket 路径（配合 `-fnos-app`） | 同上，飞牛安装包自动填 |
+| `-gateway-prefix` | `/app/techfunway-medcare` | 飞牛网关路径前缀（配合 `-fnos-app`） | 同上，一般不改 |
+| `-reset-admin-password` | — | 忘记管理员密码时，把第一个管理员密码**重置为随机强密码并打印在终端**后退出 | 忘记密码时用，**用完记得登录改密码** |
+| `-admin-password` | 空 | 配合 `-reset-admin-password` 使用：直接指定重置后的新密码（至少 6 位）；留空则随机生成 | 想自己定重置后的密码时用 |
+| `-version` | — | 打印版本号后退出 | 想知道装的是哪个版本 |
+| `-help` / `-h` | — | 打印全部参数说明后退出 | 忘了参数怎么写 |
+
+**环境变量对照表**：同名环境变量优先级**高于**命令行参数（Docker 里就是靠它传参）。
+
+| 环境变量 | 对应参数 | 说明 |
+|---|---|---|
+| `PORT` | `-port` | 监听端口 |
+| `DATA_DIR` | `-data-dir` | 数据目录 |
+| `DB_PATH` | 无 | 直接指定数据库文件路径（默认 `<数据目录>/db/medcare.db`） |
+| `WEB_DIR` | `-web-dir` | 前端目录 |
+| `ENV` | `-logmode` | `release` / `debug` |
+| `RATE_LIMIT` | `-rate-limit` | 未登录接口限流 |
+| `CORS_ORIGIN` | `-cors-origin` | 允许的跨域来源 |
+| `LOG_RETENTION_DAYS` | `-log-retention-days` | 日志保留天数 |
+| `LOG_CONSOLE` | `-log-console` | `true` / `false` |
+| `DEVICE_TYPE` | `-device-type` | 部署形态标签 |
+| `DISABLE_STATS` | `-disable-stats` | 设 `1` 或 `true` 关闭统计上报 |
+| `ADMIN_PASSWORD` | `-admin-password` | 配合重置密码时指定新密码 |
+
+**常用组合示例**（每条都写明做了什么）：
+
+```bat
+:: Windows：换成 18913 端口，数据放 D 盘（避开系统盘）
+medcare.exe -port 18913 -data-dir D:\medcare-data -web-dir .\www
+```
+
+```bash
+# macOS / Linux：换端口 + 在终端看实时日志（排查问题时用）
+./medcare -port 18913 -data-dir ./data -web-dir ./www -log-console
+
+# 只想知道版本
+./medcare -version
+```
+
+### 8. 数据存在哪、怎么备份、怎么升级
+
+数据全部在 `-data-dir` 指定的目录里（默认 `./data`）：
+
+```
+data/
+├── db/medcare.db     ← 数据库（账号、用药本、药品、库存、计划、打卡、统计全在这）
+├── uploads/          ← 上传的图片（处方、药盒、缴费单照片等）
+├── logs/             ← 运行日志
+└── backups/          ← 应用内「备份」生成的快照
+```
+
+- **备份**：停服务后把整个 `data` 目录复制走即可；也可以在应用内「系统管理 → 备份」点一下生成快照，或把备份下载到本地（`.db` 文件）。
+- **恢复**：应用内「系统管理 → 备份 → 恢复」可以从**本地上传**一个 `.db` 备份文件恢复，恢复前会自动做一次安全快照，失败不会改动现有数据。换电脑迁移就用这个。
+- **升级**：替换掉 `medcare` 二进制与 `www` 目录（Docker 用 `docker compose pull && up -d`），**`data` 目录一个字都不要动**，重启后自动迁移数据库结构，数据不会丢。
+
+### 9. 常见问题
+
+**① 双击 `medcare.exe` 没反应 / 窗口一闪就没了**
+→ 它是后台服务，不是桌面软件，双击不带界面。请用 `启动.bat` 启动；想看报错就在该目录开命令行运行 `medcare.exe`，窗口会停住并打印错误。
+
+**② 能启动，但浏览器打开显示 `404 page not found`（最常见）**
+→ 几乎都是**没带 `-web-dir ./www`**：发行包把网页放在 `www` 文件夹里，而程序默认在当前目录找，找不到就全是 404。把命令补上 `-web-dir ./www`（Windows 为 `-web-dir .\www`）重启即可；并确认 `www` 文件夹和 `medcare.exe` 在同一级目录。
+
+**③ 提示端口被占用（`address already in use` / `bind: address already in use`）**
+→ 8913 被别的程序占了。换一个端口启动：`medcare.exe -port 18913`，然后访问 `http://localhost:18913`。
+
+**④ 忘记管理员密码**
+→ 在数据目录所在机器上执行 `medcare -data-dir ./data -reset-admin-password`，会把管理员密码重置为随机强密码并打印在终端；想自己定就加 `-admin-password 你的新密码`。详见 [重置管理员密码](#重置管理员密码忘记密码时)。
+
+**⑤ 手机怎么访问**
+→ 手机和电脑连**同一个 WiFi**，在手机浏览器打开 `http://<电脑的局域网IP>:8913`，例如 `http://192.168.1.10:8913`。查本机 IP：Windows 命令行输入 `ipconfig`，找「IPv4 地址」；macOS / Linux 用 `ifconfig` 或 `ip addr`。
+
+**⑥ Windows 防火墙拦住 / 手机打不开**
+→ 第一次启动时如果弹出「是否允许访问网络」，一定要点**允许**。已经点了拒绝的话，去「Windows 安全中心 → 防火墙和网络保护 → 允许应用通过防火墙」里把 `medcare.exe` 勾上（专用网络即可）。
+
+**⑦ 升级会不会丢数据**
+→ 不会，只要不动 `data` 目录。升级只替换程序与前端文件。
+
+
 ## 技术架构
 
 | 层 | 技术 |
@@ -113,31 +408,7 @@
 
 业务代码集中在 `server/medcare/`；数据边界是 `book_id`，非成员一律 404。
 
-## 快速开始
-
-> 忘记管理员密码？直接看 [重置管理员密码](#重置管理员密码忘记密码时)。
-
-### 飞牛 NAS
-
-应用中心 → 手动安装 → 从电脑上传，选择对应架构的 fpk（x86 / arm64）。安装向导确认端口（默认 8913），
-完成后桌面出现「用药管理」图标，点击即用飞牛账号直接登录。
-
-### Docker
-
-```sh
-docker run -d --name techfunway-medcare -p 8913:8913 \
-  -v medcare-data:/app/data techfunways/medcare:latest
-```
-
-### 二进制
-
-```sh
-./medcare -port 8913 -data-dir ./data -web-dir ./static/dist
-```
-
-浏览器打开 `http://localhost:8913`，首个注册用户自动成为管理员。
-
-### 用户管理与注册审核
+## 用户管理与注册审核
 
 管理员在「我的 → 用户管理」里可以新增用户、改用户名、改角色（管理员/普通用户）、
 启用或禁用账号、重置密码、删除账号（不能删除或禁用自己，也不能取消自己的管理员身份）。
