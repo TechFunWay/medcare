@@ -128,6 +128,23 @@
         <button v-if="canSave" class="btn btn-primary btn-block" :disabled="saving">{{ saving ? '保存中…' : isNew ? '创建计划' : '保存修改' }}</button>
       </div>
     </form>
+    <!-- 计划详情 → 调整记录：剂量更正历史出库留痕在这里可整批撤销（REQ-MEDCARE-20261212-001）--> 
+    <div v-if="!isNew && plan && doseFixes.length" class="card" style="margin-top:14px">
+      <div class="section-head" style="margin-top:0"><h2>调整记录</h2><span class="tiny muted">共 {{ doseFixes.length }} 次剂量更正</span></div>
+      <div class="list">
+        <div v-for="f in doseFixes" :key="f.id" class="card fix-card">
+          <div class="fix-line">{{ doseFixSummary(f) }}</div>
+          <div class="fix-foot">
+            <span class="tiny muted">{{ beijingText(f.created_at) }}<template v-if="f.actor_name"> · {{ f.actor_name }}</template></span>
+            <span v-if="f.status === 'reverted'" class="badge pending">已撤销</span>
+            <button v-else-if="canUndoDoseFix" class="btn btn-danger btn-xs" :disabled="undoingId === f.id" @click="undoFix(f)">
+              {{ undoingId === f.id ? '撤销中…' : '撤销这次更正' }}
+            </button>
+          </div>
+        </div>
+      </div>
+      <p class="tiny muted" style="margin-top:8px;line-height:1.6">撤销会按更正时留下的原值快照逐条还原，某条记录在更正之后又被改过时系统会拒绝撤销并提示手工盘点。</p>
+    </div>
     <div v-if="!isNew && plan && (book.canPlanEdit || book.canPlanDelete)" class="card" style="margin-top:14px">
       <div class="section-head" style="margin-top:0"><h2>计划操作</h2><span class="badge">{{ planDisplayLabel(plan) }}</span></div>
       <div class="list">
@@ -149,6 +166,17 @@
         </section>
       </div>
     </Teleport>
+    <!-- 剂量更正弹窗：自带 Teleport，父组件只管取 preview 与决定要不要写库 -->
+    <DoseCorrectionDialog
+      :open="doseFixOpen"
+      :preview="doseFixPreview"
+      :loading="doseFixLoading"
+      :saving="doseFixSubmitting"
+      @close="doseFix.onClose"
+      @scope-change="doseFix.onScopeChange"
+      @keep-future="doseFix.onKeepFuture"
+      @correct="doseFix.onCorrect"
+    />
   </div>
 </template>
 
@@ -164,9 +192,27 @@ import DateField from '../components/DateField.vue'
 import TimeField from '../components/TimeField.vue'
 import TimesField from '../components/TimesField.vue'
 import { locationApi, medicineApi, planApi, type Location, type Medicine, type Plan } from '../api/medcare'
+import { doseFixApi, type DoseFixRecord } from '../api/medcare'
 import { useBookStore } from '../stores/book'
 import { useUIStore } from '../stores/ui'
-import { addDays, beijingParts, beijingToISO, localDate } from '../utils/date'
+import { addDays, beijingParts, beijingToISO, formatDateTime, localDate } from '../utils/date'
+import {
+  DOSE_FIX_PREVIEW_FAILED_TOAST,
+  DOSE_FIX_REASON_TEXT,
+  DOSE_FIX_UNIT_CHANGED_TOAST,
+  doseFixDoneToast,
+  doseFixSummary,
+  doseFixErrorCode,
+  doseFixErrorMessage,
+  DOSE_FIX_ERR_NOT_REVERTIBLE,
+  DOSE_FIX_ERR_TOO_MANY,
+  DOSE_FIX_ERR_VERSION_CONFLICT,
+  formatQty,
+  useDoseFixFlow,
+  type DoseCorrectionPayload,
+  type DoseFixDecision,
+} from '../utils/doseFix'
+import DoseCorrectionDialog from '../components/DoseCorrectionDialog.vue'
 import { fetchAllPages } from '../utils/paging'
 
 const route = useRoute()
@@ -187,6 +233,27 @@ const transferOptions = computed(() => book.books.filter((b) => b.id !== book.cu
 const timeSlots = ref<string[]>(['08:00'])
 const startDateValue = ref(localDate())
 const startTimeValue = ref('08:00')
+// ---------- 剂量更正历史出库（REQ-MEDCARE-20261212-001）状态 ----------
+// 载入时记住改之前的「每次剂量」：只有剂量数量或单位真的变了，才需要问「历史出库要不要一起更正」，
+// 这是规则 5「历史不可改」的唯一例外，必须由用户显式确认。
+const origDose = { amount: 0, unit: '', medicineId: 0 }
+// 计划详情 → 调整记录：一次更正一行，applied 可整批撤销，reverted 只读
+const doseFixes = ref<DoseFixRecord[]>([])
+// 撤销入口要两格：路由要「用药计划 · 修改」，handler 另要「药品与库存 · 修改」
+const canUndoDoseFix = computed(() => book.canPlanEdit && book.canMedicineEdit)
+const undoingId = ref(0)
+// 弹窗的「提交中」状态：不能用页面的 saving（保存一开始就为真，会把弹窗按钮全禁用）
+const doseFixSubmitting = ref(false)
+const doseFixPlanId = computed(() => (isNew.value ? 0 : Number(route.params.id) || 0))
+// 弹窗交互（preview / 切范围 / 三种决定）统一走 utils/doseFix，与今日页「从今往后」共用一套口径
+const doseFix = useDoseFixFlow({
+  bookId: () => book.currentId,
+  planId: () => doseFixPlanId.value,
+  dose: () => ({ amount: Number(form.dose_amount), unit: String(form.dose_unit || ''), medicineId: Number(form.medicine_id || 0) }),
+  toast: (message, type, durationMs) => ui.showToast(message, type, durationMs),
+})
+const { open: doseFixOpen, preview: doseFixPreview, loading: doseFixLoading } = doseFix
+function beijingText(iso?: string) { return iso ? formatDateTime(iso, true) : '' }
 const freqOptions = [
   { value: 'daily', label: '每天' },
   { value: 'every_n_days', label: '每 N 天' },
@@ -316,7 +383,12 @@ async function load() {
           startDateValue.value = parts.date
           startTimeValue.value = parts.time
         }
+        // 记住进页面时的剂量：保存时据此判断要不要问历史更正
+        origDose.amount = Number(plan.value.dose_amount)
+        origDose.unit = String(plan.value.dose_unit || '')
+        origDose.medicineId = Number(plan.value.medicine_id || 0)
       }
+      await loadDoseFixes()
     }
   } catch (e: any) {
     ui.showToast(e?.response?.data?.message || '读取计划失败', 'error')
@@ -370,6 +442,61 @@ function customSchedulePayload() {
     .filter((d: { date: string; times: string[] }) => d.date && d.times.length)
 }
 
+// ---------- 剂量更正历史出库（REQ-MEDCARE-20261212-001）----------
+
+/** 计划详情 → 调整记录：读取本计划的剂量更正批次（含已撤销）。 */
+async function loadDoseFixes() {
+  if (!book.currentId || isNew.value || !book.canMedicineView) { doseFixes.value = []; return }
+  try {
+    const res = await doseFixApi.list(book.currentId, { plan_id: Number(route.params.id) })
+    doseFixes.value = (res.data?.data?.items || []) as DoseFixRecord[]
+  } catch (e: any) {
+    doseFixes.value = []
+    ui.showToast(e?.response?.data?.message || '读取调整记录失败', 'error')
+  }
+}
+
+/** 整批撤销一次更正：二次确认走 ConfirmHost（禁原生弹窗），成功后刷新计划与库存。 */
+async function undoFix(f: DoseFixRecord) {
+  if (!book.currentId || undoingId.value) return
+  const ok = await ui.confirm({
+    title: '撤销这次剂量更正？',
+    message: `会把 ${f.date_from} ~ ${f.date_to} 的 ${f.event_count} 条用药记录改回 ${formatQty(f.dose_before_amount)} ${f.dose_before_unit || f.unit}，出库流水、批次余量与库存一起还原。\n某条记录在更正之后又被改动过时，系统会拒绝撤销并提示手工盘点。`,
+    confirmText: '撤销这次更正',
+  })
+  if (!ok) return
+  undoingId.value = f.id
+  try {
+    // 乐观锁：带上当前计划版本，别人先改过就报 2007，不能拿旧数字改账
+    await doseFixApi.undo(book.currentId, f.id, { plan_version: Number(plan.value?.version || form.version || 0) })
+    ui.showToast('已撤销这次剂量更正，库存与历史出库已还原')
+  } catch (e: any) {
+    const code = doseFixErrorCode(e)
+    // 2007 版本冲突 / 2020 超上限 / 2021 记录又被改过：后端原文直接给用户看，并重新拉一遍最新状态
+    if (code === DOSE_FIX_ERR_VERSION_CONFLICT) ui.showToast(doseFixErrorMessage(e, '数据已被其他成员更新，请刷新后重试'), 'error', 6000)
+    else if (code === DOSE_FIX_ERR_NOT_REVERTIBLE || code === DOSE_FIX_ERR_TOO_MANY) ui.showToast(doseFixErrorMessage(e), 'error', 8000)
+    else ui.showToast(doseFixErrorMessage(e, '撤销失败'), 'error')
+  } finally {
+    undoingId.value = 0
+    // 无论成功失败都回到最新状态：load() 里会一起重拉调整记录与计划版本
+    await load()
+  }
+}
+
+/**
+ * 保存前问一次：只有「每次剂量」的数量或单位真的变了才请求 preview。
+ * 弹窗交互（取 preview、切范围重算、预览失败兜底、三种决定）统一走 utils/doseFix 的 useDoseFixFlow，
+ * 与今日页「调整 → 从今往后」共用同一套口径。
+ */
+async function askDoseFix(): Promise<{ decision: DoseFixDecision; payload: DoseCorrectionPayload | null; reason: string }> {
+  const doseChanged = Number(form.dose_amount) !== Number(origDose.amount) || String(form.dose_unit || '') !== String(origDose.unit || '')
+  // 换药也要问一次：后端会返回 reason=medicine_changed，历史挂在旧药上不能跨药更正
+  const medicineChanged = Number(form.medicine_id) !== Number(origDose.medicineId)
+  if (!doseChanged && !medicineChanged) return { decision: 'none', payload: null, reason: '' }
+  if (!book.currentId || isNew.value) return { decision: 'none', payload: null, reason: '' }
+  return doseFix.ask()
+}
+
 async function save() {
   if (!book.currentId || !form.medicine_id) { ui.showToast('请选择药品', 'error'); return }
   if (form.dose_amount <= 0) { ui.showToast('剂量必须大于 0', 'error'); return }
@@ -395,18 +522,34 @@ async function save() {
     if (isNew.value) {
       const res = await planApi.create(book.currentId, payload)
       skippedTimes = res.data?.data?.skipped_today_times || []
-    } else {
-      await planApi.update(book.currentId, Number(route.params.id), payload)
+      if (skippedTimes.length) ui.showToast('计划已保存。今天的 ' + skippedTimes.join('、') + ' 已过，将从明天开始提醒', 'info', 6000)
+      else ui.showToast('计划已保存')
+      router.push('/plans')
+      return
     }
-    if (skippedTimes.length) {
-      ui.showToast('计划已保存。今天的 ' + skippedTimes.join('、') + ' 已过，将从明天开始提醒', 'info', 6000)
-    } else {
-      ui.showToast('计划已保存')
-    }
+    // 改剂量先问一次历史出库要不要一起更正：关窗＝中止保存（不发 PUT、不跳路由）
+    const ask = await askDoseFix()
+    if (ask.decision === 'abort') return
+    if (ask.payload) payload.dose_correction = ask.payload
+    // 用户已经做了决定，接下来才是真正写库：此时才把弹窗置成提交中
+    doseFixSubmitting.value = true
+    const res = await planApi.update(book.currentId, Number(route.params.id), payload)
+    const applied = (res.data?.data?.dose_fix || null) as DoseFixRecord | null
+    const warn = String(res.data?.data?.dose_fix_warning || '')
+    // 提示优先级：真更正了 > 服务端拒绝原因 > 不弹窗原因 > 预览失败 > 普通保存
+    const reasonText = DOSE_FIX_REASON_TEXT[ask.reason] || ''
+    if (applied) ui.showToast(doseFixDoneToast(applied), 'info', 6000)
+    else if (warn) ui.showToast(warn, 'info', 6000)
+    else if (ask.reason === 'preview_failed') ui.showToast('计划已保存；' + DOSE_FIX_PREVIEW_FAILED_TOAST, 'info', 6000)
+    else if (ask.decision === 'unit_changed') ui.showToast(DOSE_FIX_UNIT_CHANGED_TOAST, 'info', 6000)
+    else if (reasonText) ui.showToast('计划已保存；' + reasonText, 'info', 6000)
+    else ui.showToast('计划已保存')
     router.push('/plans')
   } catch (e: any) {
     ui.showToast(e?.response?.data?.message || '保存失败', 'error')
   } finally {
+    doseFix.close()
+    doseFixSubmitting.value = false
     saving.value = false
   }
 }
@@ -450,4 +593,9 @@ watch(() => book.currentId, () => { if (!isNew.value) router.replace('/plans') }
 .time-row { display: flex; gap: 6px; align-items: center; }
 .time-row > :first-child { flex: 1 1 auto; min-width: 0; }
 .time-row > .icon-btn { width: 40px; height: 40px; }
+/* 计划详情 → 调整记录：一次剂量更正一行 */
+.fix-card { padding: 10px 12px; }
+.fix-line { font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.fix-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+.fix-foot .btn { flex: 0 0 auto; }
 </style>

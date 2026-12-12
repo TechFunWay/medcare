@@ -163,6 +163,8 @@ export interface DoseEvent {
   snooze_until?: string
   was_missed: boolean
   stock_shortage: boolean
+  /** 剂量更正：这条已完成记录的剂量与出库数量被就地改写过（非空即已更正），撤销后清空 */
+  dose_corrected_at?: string
   version: number
 }
 
@@ -314,6 +316,8 @@ export interface StockMovementItem {
   event_local_time?: string
   event_status?: string
   event_completed_at?: string
+  /** 这条出库流水被「剂量更正」就地改写过数量的时间；非空即已更正 */
+  corrected_at?: string
   created_at: string
 }
 
@@ -357,6 +361,109 @@ export const planApi = {
   end: (bookId: number, id: number) => request.post(`/api/medcare/books/${bookId}/plans/${id}/end`),
   transfer: (bookId: number, id: number, data: any) => request.post(`/api/medcare/books/${bookId}/plans/${id}/transfer`, data),
   preview: (bookId: number, id: number, days = 7) => request.get(`/api/medcare/books/${bookId}/plans/${id}/preview`, { params: { days } }),
+}
+
+// ---------- 剂量更正历史出库（REQ-MEDCARE-20261212-001）----------
+// 字段名逐字对齐 server/medcare/dose_fix.go 的 json 标签；弹窗里所有数字与单位都由后端算好，前端不自估。
+
+/** 范围选择器的一项：条数与差额都由服务端算好（doseFixScopeOption） */
+export interface DoseFixScopeOption {
+  key: string
+  label: string
+  date_from: string
+  date_to: string
+  events: number
+  delta: number
+}
+
+/** 更正影响预览（doseFixPreviewDTO） */
+export interface DoseFixPreview {
+  prompt_required: boolean
+  /** 不需要弹窗时的原因：permission / config_never / dose_unchanged / unit_changed / no_history / medicine_changed */
+  reason?: string
+  dose_before_amount: number
+  dose_before_unit: string
+  dose_after_amount: number
+  dose_after_unit: string
+  unit_changed: boolean
+  medicine_id: number
+  medicine_name: string
+  /** 库存单位（药品档案的单位），扣减数量都用它 */
+  stock_unit: string
+  scope: string
+  date_from: string
+  date_to: string
+  plan_start_date: string
+  plan_end_date: string
+  event_count: number
+  /** 单次更正的记录上限；超过时 reason=too_many，必须引导用户缩小范围（主按钮要禁用） */
+  max_events: number
+  delta_total: number
+  stock_before: number
+  stock_after: number
+  /** 补扣时批次余量不够的部分：允许把库存扣成负数，下次入库自动正负相抵 */
+  debt: number
+  /** 区间内漏服条数（当时没出库，不参与更正） */
+  skipped_missed: number
+  /** 区间内跳过条数（当时没出库，不参与更正） */
+  skipped_skipped: number
+  /** 区间内待用药条数：保存后自动按新剂量扣，不参与更正 */
+  pending_count: number
+  /** 补扣会先动哪些批次（FEFO 顺序，最多 3 条；空＝没有可用批次） */
+  batches: DoseFixBatchOption[]
+  skipped_no_movement: number
+  partial_events: number
+  scopes: DoseFixScopeOption[]
+}
+
+/** 预览里的一条可用批次（doseFixBatchOption） */
+export interface DoseFixBatchOption {
+  batch_no: string
+  expiry_date: string
+  remaining: number
+}
+
+/** 一条更正记录（doseFixDTO）：计划详情「调整记录」与撤销入口共用 */
+export interface DoseFixRecord {
+  id: number
+  plan_id: number
+  plan_title: string
+  medicine_id: number
+  medicine_name: string
+  unit: string
+  dose_before_amount: number
+  dose_before_unit: string
+  dose_after_amount: number
+  dose_after_unit: string
+  scope: string
+  date_from: string
+  date_to: string
+  event_count: number
+  delta_total: number
+  debt: number
+  stock_before: number
+  stock_after: number
+  /** applied＝生效中可撤销；reverted＝已撤销 */
+  status: string
+  note: string
+  actor_name: string
+  created_at: string
+  reverted_at?: string
+}
+
+export const doseFixApi = {
+  /**
+   * POST /books/:bookId/plans/:id/dose-fix/preview —— 只读预演，返回 DoseFixPreview。
+   * medicine_id 传这次保存要改成的新药品：换了药时后端返回 reason=medicine_changed（历史挂旧药，不更正）。
+   */
+  preview: (bookId: number, planId: number, data: { dose_amount: number; dose_unit?: string; medicine_id?: number; version?: number; scope?: string; date_from?: string; date_to?: string }) => request.post(`/api/medcare/books/${bookId}/plans/${planId}/dose-fix/preview`, data),
+  /** GET /books/:bookId/dose-fixes?plan_id= —— 返回 { items: DoseFixRecord[] } */
+  list: (bookId: number, params: { plan_id?: number } = {}) => request.get(`/api/medcare/books/${bookId}/dose-fixes`, { params }),
+  /**
+   * POST /books/:bookId/dose-fixes/:id/undo —— 整批撤销一次更正。
+   * plan_version 带上当前计划版本号做乐观锁：冲突返回 409 / code 2007。
+   */
+  undo: (bookId: number, id: number, data: { plan_version?: number } = {}) => request.post(`/api/medcare/books/${bookId}/dose-fixes/${id}/undo`, data),
 }
 
 export const eventApi = {

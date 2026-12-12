@@ -70,6 +70,7 @@
             <span class="row-index">{{ i + 1 }}</span><b>{{ x.medicine_name || '药品已删除' }}</b>
             <span class="badge" :class="movementBadge(x.type)">{{ movementTypeLabel(x.type) }}</span>
             <span class="badge pending">{{ entrySourceLabel(x.entry_source) }}</span>
+            <span v-if="isDoseCorrected(x)" class="badge corrected">已更正</span>
             <span v-if="(x as any).medicine_missing" class="badge missed">药品已删除</span>
           </div>
           <div v-if="(x as any).medicine_missing" class="tiny" style="color:var(--mc-danger);margin-top:2px">
@@ -88,7 +89,7 @@
         </div>
         <div class="dr-right">
           <b class="dr-delta" :style="{ color: x.quantity_delta >= 0 ? 'var(--mc-primary-strong)' : 'var(--mc-danger)' }">{{ x.quantity_delta > 0 ? '+' : '' }}{{ x.quantity_delta }}</b>
-          <span class="tiny muted">余 {{ x.quantity_after }} {{ x.unit }}</span>
+          <span class="tiny muted" :class="{ 'debt-qty': Number(x.quantity_after) < 0 }">{{ remainderText(x.quantity_after, x.unit) }}</span>
           <button v-if="canEditMove(x)" type="button" class="btn btn-ghost btn-xs" @click="openEditBatch((x as any).batch_id)"><AppIcon name="edit" :size="14" />修改</button>
         </div>
       </article>
@@ -108,7 +109,8 @@ import FilterPanel from '../components/FilterPanel.vue'
 import SheetSelect from '../components/SheetSelect.vue'
 import { medicineApi, stockApi, type Medicine, type StockMovementItem } from '../api/medcare'
 import StockInEditSheet from '../components/StockInEditSheet.vue'
-import { STOCK_CHANNEL_OPTIONS, channelLabel, entrySourceLabel, movementBadge, movementTypeLabel } from '../utils/stock'
+import { STOCK_CHANNEL_OPTIONS, channelLabel, entrySourceLabel, movementBadge, movementTypeLabel, remainderText } from '../utils/stock'
+import { isDoseCorrected } from '../utils/doseFix'
 import { useBookStore } from '../stores/book'
 import { useUIStore } from '../stores/ui'
 

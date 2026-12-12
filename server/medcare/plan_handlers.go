@@ -117,6 +117,8 @@ type DoseEventDTO struct {
     SnoozeUntil     *time.Time `json:"snooze_until,omitempty"`
     WasMissed       bool       `json:"was_missed"`
     StockShortage   bool       `json:"stock_shortage"`
+    // DoseCorrectedAt：这条记录的剂量与出库数量被「剂量更正」就地改写过，前端据此显示「已更正」。
+    DoseCorrectedAt *time.Time `json:"dose_corrected_at,omitempty"`
     Version         uint       `json:"version"`
 }
 
@@ -210,7 +212,7 @@ func eventToDTO(ev DoseEvent) DoseEventDTO {
         LocalDate: ev.LocalDate, LocalTime: ev.LocalTime, Status: ev.Status, OverdueMinutes: overdue,
         CompletedAt: ev.CompletedAt, SkippedAt: ev.SkippedAt, MissedAt: ev.MissedAt,
         SkipReason: ev.SkipReason, Note: ev.Note, SnoozeUntil: ev.SnoozeUntil,
-        WasMissed: ev.WasMissed, StockShortage: ev.StockShortage, Version: ev.Version,
+        WasMissed: ev.WasMissed, StockShortage: ev.StockShortage, DoseCorrectedAt: ev.DoseCorrectedAt, Version: ev.Version,
     }
 }
 
@@ -235,6 +237,9 @@ type planInput struct {
     ReminderLeadMinutes  *int         `json:"reminder_lead_minutes"`
     NotificationsEnabled *bool        `json:"notifications_enabled"`
     Version              uint         `json:"version"`
+    // DoseCorrection 只在「每次剂量」变化时有意义：前端只声明要更正哪个时间段，
+    // 有没有历史可更正、权限够不够、数字多少，一律由服务端重算。
+    DoseCorrection *doseCorrectionInput `json:"dose_correction,omitempty"`
 }
 
 func (in *planInput) normalize(db *gorm.DB, book MedicationBook) error {
@@ -927,9 +932,14 @@ func handleUpdatePlan(db *gorm.DB) gin.HandlerFunc {
             response.ErrorBadRequest(c, err.Error())
             return
         }
+        // 剂量更正历史出库（REQ-MEDCARE-20261212-001）：先记下改前的剂量、单位与关联药品作为差额基线；
+        // 判定必须放在 applyPlanInput 之后 —— 在那之前 plan 还是旧值，会被判成「数量没变」而静默不更正。
+        oldAmount, oldUnit, oldMedicineID := plan.DoseAmount, plan.DoseUnit, plan.MedicineID
         applyPlanInput(db, &plan, in, book, currentUserID(c))
+        doseFix := resolveDoseFixRequest(db, c, plan, in.DoseCorrection, oldAmount, oldUnit, oldMedicineID)
         plan.Version++
         var created int
+        var appliedFix *doseFixDTO
         err := db.Transaction(func(tx *gorm.DB) error {
             if err := tx.Save(&plan).Error; err != nil {
                 return err
@@ -950,14 +960,34 @@ func handleUpdatePlan(db *gorm.DB) gin.HandlerFunc {
                     return err
                 }
             }
+            // 计划保存与历史更正同事务：中途任何失败一起回滚，不留「计划改了、库存改一半」的半态。
+            if doseFix.Apply {
+                corr, ferr := applyDoseFix(tx, plan, oldAmount, oldUnit, doseFix, currentUserID(c))
+                if ferr != nil {
+                    return ferr
+                }
+                if corr.ID > 0 {
+                    dto := doseFixToDTO(tx, corr)
+                    appliedFix = &dto
+                }
+            }
             return err
         })
         if err != nil {
+            // 剂量更正的业务错误（超过上限、区间无效等）要把原文给用户，不能一律 500（复审 B5）。
+            if errors.Is(err, ErrDoseFixTooMany) || errors.Is(err, ErrDoseFixNotRevertible) {
+                writeError(c, err)
+                return
+            }
             response.ErrorInternal(c, "保存计划失败")
             return
         }
         audit.Log(db, c, "medcare_plan_update", "plan", plan.ID, plan.Title)
-        response.Success(c, gin.H{"plan": planToDTO(db, plan), "created_events": created})
+        if appliedFix != nil {
+            // 更正动了历史与库存，其它端要重拉今日、药品与流水。
+            publishEventChanged(plan.BookID, "plan", "dose_fix", plan.ID, "")
+        }
+        response.Success(c, gin.H{"plan": planToDTO(db, plan), "created_events": created, "dose_fix": appliedFix, "dose_fix_warning": doseFix.Warn})
     }
 }
 
@@ -1835,9 +1865,11 @@ func handleAdjustEvent(db *gorm.DB) gin.HandlerFunc {
             AdjustmentType string     `json:"adjustment_type"`
             Scope          string     `json:"scope"`
             Changes        *planInput `json:"changes"`
-            Note           string     `json:"note"`
-            DoctorName     string     `json:"doctor_name"`
-            Hospital       string     `json:"hospital"`
+            // 剂量更正意图（REQ-001 R1「从今往后」入口）：前端顶层发送，服务端重算数字。
+            DoseCorrection *doseCorrectionInput `json:"dose_correction,omitempty"`
+            Note           string               `json:"note"`
+            DoctorName     string               `json:"doctor_name"`
+            Hospital       string               `json:"hospital"`
         }
         if err := c.ShouldBindJSON(&in); err != nil {
             response.ErrorBadRequest(c, "参数无效")
@@ -1860,6 +1892,8 @@ func handleAdjustEvent(db *gorm.DB) gin.HandlerFunc {
         var ev DoseEvent
         var plan Plan
         var adj PlanAdjustment
+        var doseFix doseFixRequest
+        var appliedFix *doseFixDTO
         err := db.Transaction(func(tx *gorm.DB) error {
             if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND book_id = ?", id, contextBookID(c)).First(&ev).Error; err != nil {
                 return err
@@ -1886,7 +1920,11 @@ func handleAdjustEvent(db *gorm.DB) gin.HandlerFunc {
                 if err := in.Changes.normalize(tx, book); err != nil {
                     return err
                 }
+                // 判定必须放在 applyPlanInput 之后（在那之前 plan 还是旧值，会被判成「数量没变」
+                // 而静默不更正——PUT 入口踩过同一坑），更正与调整同事务，失败一起回滚。
+                oldAmount, oldUnit, oldMedicineID := plan.DoseAmount, plan.DoseUnit, plan.MedicineID
                 applyPlanInput(tx, &plan, *in.Changes, book, currentUserID(c))
+                doseFix = resolveDoseFixRequest(tx, c, plan, in.DoseCorrection, oldAmount, oldUnit, oldMedicineID)
                 plan.Version++
                 if err := tx.Save(&plan).Error; err != nil {
                     return err
@@ -1898,6 +1936,16 @@ func handleAdjustEvent(db *gorm.DB) gin.HandlerFunc {
                     return err
                 }
                 markEventSkipped(tx, &ev, reason)
+                if doseFix.Apply {
+                    corr, ferr := applyDoseFix(tx, plan, oldAmount, oldUnit, doseFix, currentUserID(c))
+                    if ferr != nil {
+                        return ferr
+                    }
+                    if corr.ID > 0 {
+                        dto := doseFixToDTO(tx, corr)
+                        appliedFix = &dto
+                    }
+                }
             case ScopePause:
                 plan.Status = PlanPaused
                 plan.Version++
@@ -1943,7 +1991,16 @@ func handleAdjustEvent(db *gorm.DB) gin.HandlerFunc {
         }
         publishEventChanged(ev.BookID, "event", "adjusted", ev.ID, "")
         audit.Log(db, c, "medcare_event_adjust", "dose_event", ev.ID, in.AdjustmentType+" "+in.Scope)
-        response.Success(c, gin.H{"event": eventToDTO(ev), "adjustment": adj, "plan": planToDTO(db, plan)})
+        resp := gin.H{"event": eventToDTO(ev), "adjustment": adj, "plan": planToDTO(db, plan)}
+        if appliedFix != nil {
+            resp["dose_fix"] = appliedFix
+            // 更正动了历史与库存，其它端要重拉今日、药品与流水。
+            publishEventChanged(ev.BookID, "plan", "dose_fix", plan.ID, "")
+        }
+        if doseFix.Warn != "" {
+            resp["dose_fix_warning"] = doseFix.Warn
+        }
+        response.Success(c, resp)
     }
 }
 

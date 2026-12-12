@@ -46,6 +46,8 @@ type stockMovementDTO struct {
     Reason        string    `json:"reason"`
     Channel       string    `json:"channel"`
     EntrySource   string    `json:"entry_source"`
+    // CorrectedAt 非空表示这条出库流水被「剂量更正」就地改写过数量，前端显示「已更正」。
+    CorrectedAt   *time.Time `json:"corrected_at,omitempty"`
     ActorUserID   uint      `json:"actor_user_id"`
     ActorName     string    `json:"actor_name"`
     EventID       *uint     `json:"event_id,omitempty"`
@@ -277,6 +279,7 @@ func handleListBookStockMovements(db *gorm.DB) gin.HandlerFunc {
                 Reason:        r.Reason,
                 Channel:       r.Channel,
                 EntrySource:   r.EntrySource,
+                CorrectedAt:   r.CorrectedAt,
                 ActorUserID:   r.ActorUserID,
                 ActorName:     actors[r.ActorUserID],
                 EventID:       r.EventID,

@@ -52,7 +52,7 @@
         </header>
 
         <div v-if="support.bannerVisible" class="support-banner">
-          <span class="support-banner-text">❤ 如果这个应用对你有帮助，欢迎 <button class="support-banner-link" @click="support.open()">请作者喝杯咖啡</button>（不赞赏不影响任何功能）。</span>
+          <span class="support-banner-text">❤ <button class="support-banner-link" @click="support.open()">支持作者</button><span class="banner-tip-wide">（不支持也不影响使用）</span><span class="banner-tip-narrow">，不支持也不影响使用</span>。</span>
           <button class="support-banner-close" aria-label="关闭支持提示" @click="support.dismissBanner()"><AppIcon name="close" :size="15" /></button>
         </div>
 
@@ -259,10 +259,14 @@ watch(() => route.fullPath, () => { showBooks.value = false; showActions.value =
 <style scoped>
 /* 支持提示条：一句话就该只有一行高。通用 .icon-btn 是 44×44，会把整条撑到 62px，
    所以这里用专属小关闭按钮（24px 视觉），触控热区靠 ::after 外扩到 44px，不占布局高度。 */
+/* 统一口径（2026-12-09）：按钮只写「支持作者」，辅助小字桌面用括号版、手机端用短版，不与「支持作者」连读成病句。 */
 .support-banner { display: flex; align-items: center; gap: 6px; margin: 6px 14px 0; padding: 4px 10px; border-radius: 10px; border: 1px solid rgba(195,146,63,.4); background: var(--mc-warning-soft); color: var(--mc-text); font-size: 12px; line-height: 1.45; }
+.banner-tip-narrow { display: none; }
 .support-banner-text { flex: 1; min-width: 0; }
 /* 手机端支持横幅压成一行，超出省略，不占两行高度 */
 @media (max-width: 560px) {
+  .banner-tip-wide { display: none; }
+  .banner-tip-narrow { display: inline; }
   .support-banner { margin: 4px 12px 0; padding: 2px 8px; border-radius: 8px; }
   .support-banner-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .support-banner-close { width: 20px; height: 20px; }

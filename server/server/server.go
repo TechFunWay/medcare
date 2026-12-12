@@ -277,7 +277,13 @@ func newHTTPServer(handler http.Handler, fnOSGateway bool) *http.Server {
 func listen(cfg config.Config) ([]listenerBinding, error) {
 	// 直连端口是独立的端口服务，供应用自身账号登录；飞牛网关另有 Unix socket。
 	// 两者路由与鉴权边界分开，但直连端口仍需对局域网开放。
-	tcpListener, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
+	// 监听地址默认 0.0.0.0（全部网卡），与写死 ":端口" 的行为完全一致；
+	// 只有显式传 -host / HOST 才收窄监听范围，Unix 网关 socket 不受影响。
+	host := strings.TrimSpace(cfg.Host)
+	if host == "" {
+		host = "0.0.0.0"
+	}
+	tcpListener, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(cfg.Port)))
 	if err != nil {
 		return nil, err
 	}

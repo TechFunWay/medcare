@@ -84,7 +84,7 @@
             <div class="event-time"><b>{{ ev.local_time }}</b><span>{{ eventStatus(ev.status) }}</span></div>
             <div class="event-main">
               <div class="event-title"><b>{{ ev.medicine_name || '药品已删除' }}</b><span v-if="ev.medicine_missing" class="badge missed">药品已删除</span><span class="badge" :class="eventBadge(ev.status)">{{ eventStatus(ev.status) }}</span></div>
-              <div class="tiny muted">{{ ev.plan_title || '用药计划' }} · {{ ev.dose_amount }} {{ ev.dose_unit }}<span v-if="ev.location_name"> · {{ ev.location_name }}</span></div>
+              <div class="tiny muted">{{ ev.plan_title || '用药计划' }} · {{ ev.dose_amount }} {{ ev.dose_unit }}<span v-if="isDoseCorrected(ev)" class="badge corrected">已更正</span><span v-if="ev.location_name"> · {{ ev.location_name }}</span></div>
               <div v-if="ev.executor_name" class="tiny muted">{{ ev.executor_name }}</div>
               <div v-if="ev.medicine_missing" class="tiny" style="color:var(--mc-danger)">关联药品已被删除，点进计划改成现有药品，否则会提示库存不足</div>
             </div>
@@ -120,6 +120,7 @@
               <span class="month-time">{{ ev.local_time }}</span>
               <span class="month-med">{{ ev.medicine_name }}</span>
               <span class="tiny muted">{{ ev.dose_amount }} {{ ev.dose_unit }}</span>
+              <span v-if="isDoseCorrected(ev)" class="badge corrected">已更正</span>
               <span class="badge" :class="eventBadge(ev.status)">{{ eventStatus(ev.status) }}</span>
             </button>
           </div>
@@ -190,6 +191,7 @@ import AppIcon from '../components/AppIcon.vue'
 import DateField from '../components/DateField.vue'
 import { eventApi, planApi, type DoseEvent, type Plan } from '../api/medcare'
 import { frequencyLabel as frequencyLabelShared, planDisplayBadge, planDisplayLabel, planStatusLabel } from '../utils/plan'
+import { isDoseCorrected } from '../utils/doseFix'
 import { useBookStore } from '../stores/book'
 import { useUIStore } from '../stores/ui'
 import { addDays, beijingMonthOf, daysInMonth, firstWeekdayOffset, formatDateTime as formatTime, localDate, weekdayShort } from '../utils/date'

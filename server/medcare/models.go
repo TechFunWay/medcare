@@ -50,6 +50,22 @@ const (
     ScopeFromNow = "from_now"
     ScopePause   = "pause"
     ScopeEnd     = "end"
+    // ScopePlanDoseFix 是「改剂量时更正历史出库」写进 plan_adjustments 的范围。
+    // 它是规则「计划变更只影响未来未完成事件；历史不可改」的唯一例外：只在用户显式确认后产生，可整批撤销。
+    ScopePlanDoseFix = "plan_dose_correction"
+
+    // 剂量更正批次状态与可选时间范围。
+    DoseFixApplied  = "applied"
+    DoseFixReverted = "reverted"
+
+    DoseFixScopePlan   = "plan"
+    DoseFixScopeLast90 = "last_90"
+    DoseFixScopeLast30 = "last_30"
+    DoseFixScopeCustom = "custom"
+
+    // BatchNoDoseDebt 承载补扣时批次不够的差额（允许为负）。2026-12-12 用户定稿：
+    // 允许库存扣成负数，下次入库正负相加自动补平；真实批次因此不会被扣成负数。
+    BatchNoDoseDebt = "剂量更正欠账"
 
     ChannelInApp    = "inapp"
     ChannelEmail    = "email"
@@ -224,7 +240,9 @@ type StockMovement struct {
     Channel string `gorm:"size:20;index" json:"channel"`
     // EntrySource 录入来源：手动 / 药盒 / 缴费单 / 处方 / 完成用药 / 调整等。
     EntrySource string    `gorm:"size:20;index" json:"entry_source"`
-    ActorUserID uint      `json:"actor_user_id"`
+    // CorrectedAt 这条出库流水被「剂量更正」就地改写过数量的时间；原值快照在 plan_dose_correction_items。
+    CorrectedAt *time.Time `json:"corrected_at,omitempty"`
+    ActorUserID uint       `json:"actor_user_id"`
     CreatedAt   time.Time `gorm:"index" json:"created_at"`
 }
 
@@ -352,6 +370,10 @@ type DoseEvent struct {
     SnoozeUntil   *time.Time `json:"snooze_until,omitempty"`
     WasMissed     bool       `gorm:"not null;default:false" json:"was_missed"`
     StockShortage bool       `gorm:"not null;default:false" json:"stock_shortage"`
+    // DoseCorrectedAt / DoseCorrectionID：这条历史记录的剂量与出库数量被「剂量更正」写过时打标，
+    // 前端据此显示「已更正」，撤销后清空。
+    DoseCorrectedAt  *time.Time `json:"dose_corrected_at,omitempty"`
+    DoseCorrectionID *uint      `gorm:"index" json:"dose_correction_id,omitempty"`
     Version       uint       `gorm:"not null;default:1" json:"version"`
     CreatedAt     time.Time  `json:"created_at"`
     UpdatedAt     time.Time  `json:"updated_at"`
@@ -578,3 +600,57 @@ type BookRevision struct {
     BookID   uint   `gorm:"primarykey"`
     Revision uint64 `gorm:"not null;default:0"`
 }
+
+// PlanDoseCorrection 一次「改剂量时更正历史出库」的整体记录（可整批撤销）。
+//
+// 出库流水按 2026-12-12 定的口径就地改写，明细里一个事件始终只有一条，
+// 所以这里存的快照是唯一退路。
+type PlanDoseCorrection struct {
+    ID               uint       `gorm:"primarykey" json:"id"`
+    BookID           uint       `gorm:"not null;index" json:"book_id"`
+    PlanID           uint       `gorm:"not null;index" json:"plan_id"`
+    MedicineID       uint       `gorm:"not null;index" json:"medicine_id"`
+    ActorUserID      uint       `gorm:"not null" json:"actor_user_id"`
+    DoseBeforeAmount float64    `gorm:"not null" json:"dose_before_amount"`
+    DoseBeforeUnit   string     `gorm:"size:20" json:"dose_before_unit"`
+    DoseAfterAmount  float64    `gorm:"not null" json:"dose_after_amount"`
+    DoseAfterUnit    string     `gorm:"size:20" json:"dose_after_unit"`
+    // 更正区间：按北京时间 local_date 闭区间比较，不会晚于今天，也不会越过疗程结束日。
+    Scope             string     `gorm:"size:16;not null" json:"scope"`
+    DateFrom          string     `gorm:"size:10;not null;index" json:"date_from"`
+    DateTo            string     `gorm:"size:10;not null" json:"date_to"`
+    EventCount        int        `gorm:"not null;default:0" json:"event_count"`
+    DeltaTotal        float64    `gorm:"not null;default:0" json:"delta_total"`
+    Debt              float64    `gorm:"not null;default:0" json:"debt"`
+    StockBefore       float64    `gorm:"not null;default:0" json:"stock_before"`
+    StockAfter        float64    `gorm:"not null;default:0" json:"stock_after"`
+    SkippedNoMovement int        `gorm:"not null;default:0" json:"skipped_no_movement"`
+    Status            string     `gorm:"size:16;not null;default:applied;index" json:"status"`
+    RevertedAt        *time.Time `json:"reverted_at,omitempty"`
+    Note              string     `gorm:"type:text" json:"note"`
+    CreatedAt         time.Time  `json:"created_at"`
+    UpdatedAt         time.Time  `json:"updated_at"`
+}
+
+// PlanDoseCorrectionItem 一条被改写的历史用药记录与其原值快照（撤销的唯一依据，必写）。
+type PlanDoseCorrectionItem struct {
+    ID           uint    `gorm:"primarykey" json:"id"`
+    CorrectionID uint    `gorm:"not null;index" json:"correction_id"`
+    BookID       uint    `gorm:"not null;index" json:"book_id"`
+    EventID      uint    `gorm:"not null;index" json:"event_id"`
+    MovementID   uint    `gorm:"not null;index" json:"movement_id"`
+    OldAmount    float64 `gorm:"not null" json:"old_amount"`
+    NewAmount    float64 `gorm:"not null" json:"new_amount"`
+    Delta        float64 `gorm:"not null" json:"delta"`
+    // 事件原来的剂量快照：实际出库量可以不等于剂量（勾过不扣库存、当时缺货只扣一部分），
+    // 撤销必须还原成事件原剂量而不是出库量。
+    OldEventDoseAmount float64 `gorm:"not null" json:"old_event_dose_amount"`
+    OldEventDoseUnit   string  `gorm:"size:20" json:"old_event_dose_unit"`
+    OldMovementDelta   float64 `gorm:"not null" json:"old_movement_delta"`
+    OldMovementReason  string  `gorm:"type:text" json:"old_movement_reason"`
+    // OldAllocationsJSON：更正前该事件的分摊行；NewAllocationsJSON：doseFixTrace（本次对批次与分摊行的改动轨迹）。
+    OldAllocationsJSON string    `gorm:"type:text" json:"old_allocations_json"`
+    NewAllocationsJSON string    `gorm:"type:text" json:"new_allocations_json"`
+    CreatedAt          time.Time `json:"created_at"`
+}
+

@@ -238,5 +238,28 @@ REG4=$(curl -sS -X POST "$BASE/api/auth/register" -H 'Content-Type: application/
 OAUTH="Authorization: Bearer $(printf '%s' "$REG4" | json_get "d['data']['token']")"
 expect_code 404 "非成员看不到用药本" "$BASE/api/medcare/books/$BOOK_ID/permissions" -H "$OAUTH"
 
+# ---------- 剂量更正：预览/列表/撤销的逐格权限（REQ-MEDCARE-20261212-001）----------
+# 预览与列表都会带出库存数字，另要 medicine:view；更正与撤销会改批次与库存，另要 medicine:edit。
+PLAN_ID=$(curl -sS "$BASE/api/medcare/books/$BOOK_ID/plans?pageSize=1" -H "$AUTH" | json_get "d['data']['items'][0]['id']")
+PLAN_VER=$(curl -sS "$BASE/api/medcare/books/$BOOK_ID/plans/$PLAN_ID" -H "$AUTH" | json_get "d['data']['plan']['version']")
+df_preview_code() { curl -sS -o /dev/null -w '%{http_code}' -X POST "$BASE/api/medcare/books/$BOOK_ID/plans/$PLAN_ID/dose-fix/preview" -H "$1" -H 'Content-Type: application/json' -d '{"dose_amount":2,"dose_unit":"片"}'; }
+set_perms "$(member_id perm_member)" '{"permissions":["plan:view","today:view","medicine:view"]}'
+expect_eq "200" "$(df_preview_code "$MAUTH")" "有 medicine:view 才能预览剂量更正影响"
+expect_code 200 "有 medicine:view 能读更正记录" "$BASE/api/medcare/books/$BOOK_ID/dose-fixes?plan_id=$PLAN_ID" -H "$MAUTH"
+set_perms "$(member_id perm_member)" '{"permissions":["plan:view","today:view"]}'
+expect_eq "403" "$(df_preview_code "$MAUTH")" "没有 medicine:view 预览被拒（否则能读到库存数字）"
+expect_code 403 "没有 medicine:view 读不到更正记录" "$BASE/api/medcare/books/$BOOK_ID/dose-fixes?plan_id=$PLAN_ID" -H "$MAUTH"
+expect_code 403 "没有 medicine:edit 不能撤销更正" -X POST "$BASE/api/medcare/books/$BOOK_ID/dose-fixes/1/undo" -H "$MAUTH" -H 'Content-Type: application/json' -d '{}'
+# 只给计划格、不给库存修改格时保存：剂量照样改未来，历史一格不动，并回一句可读原因（不许静默失败）
+set_perms "$(member_id perm_member)" '{"permissions":["plan:view","plan:edit","today:view","medicine:view"]}'
+DOWNGRADE=$(curl -sS -X PUT "$BASE/api/medcare/books/$BOOK_ID/plans/$PLAN_ID" -H "$MAUTH" -H 'Content-Type: application/json' --data-binary "{\"medicine_id\":$MED_ID,\"title\":\"计划 08:00\",\"type\":\"oral\",\"dose_amount\":2,\"dose_unit\":\"片\",\"frequency\":{\"type\":\"daily\",\"times\":[\"08:00\"]},\"start_date\":\"$(date +%F)\",\"timezone\":\"Asia/Shanghai\",\"version\":$PLAN_VER,\"dose_correction\":{\"action\":\"correct\",\"scope\":\"plan\"}}")
+expect_eq "None" "$(printf '%s' "$DOWNGRADE" | json_get "str(d['data']['dose_fix'])")" "缺 medicine:edit 时不产生更正"
+WARN_TEXT=$(printf '%s' "$DOWNGRADE" | json_get "str(d['data'].get('dose_fix_warning'))")
+case "$WARN_TEXT" in
+  *库存*) pass "缺权限会回一句可读原因" ;;
+  *) fail "缺权限未回可读原因：[$WARN_TEXT]" ;;
+esac
+expect_code 404 "非成员不能预览剂量更正" -X POST "$BASE/api/medcare/books/$BOOK_ID/plans/$PLAN_ID/dose-fix/preview" -H "$OAUTH" -H 'Content-Type: application/json' -d '{"dose_amount":1,"dose_unit":"片"}'
+
 say ""
 if [ "$FAILS" -eq 0 ]; then say "全部通过"; exit 0; else say "失败 $FAILS 项"; exit 1; fi

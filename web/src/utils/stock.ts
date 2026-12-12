@@ -40,6 +40,31 @@ export function movementTypeLabel(type: string): string {
   }
 }
 
+/**
+ * 数量读法：负数是「剂量更正」补扣出来的欠账（AGENTS 规则 5 的唯一例外），
+ * 读成「欠 78 粒」而不是裸负号，用户才知道那是欠药不是显示错了。
+ */
+export function qtyText(value?: number | null, unit = ''): string {
+  const n = Number(value || 0)
+  const abs = Math.round(Math.abs(n) * 1000) / 1000
+  const tail = unit ? ' ' + unit : ''
+  return n < 0 ? `欠 ${abs}${tail}` : `${abs}${tail}`
+}
+
+/** 批次「剩余 / 入库总量」一格：负剩余读成欠账 */
+export function batchQtyText(remaining?: number | null, initial?: number | null, unit = ''): string {
+  const n = Number(remaining || 0)
+  const init = Math.round(Number(initial || 0) * 1000) / 1000
+  const tail = unit ? ' ' + unit : ''
+  return n < 0 ? `欠 ${Math.round(Math.abs(n) * 1000) / 1000} / ${init}${tail}` : `${n} / ${init}${tail}`
+}
+
+/** 流水「余 X」一格：余量被剂量更正压成负数时读成「欠 X」，不出现「余 欠 78」这种怪话 */
+export function remainderText(value?: number | null, unit = ''): string {
+  const n = Number(value || 0)
+  return n < 0 ? qtyText(n, unit) : `余 ${qtyText(n, unit)}`
+}
+
 export function movementBadge(type: string): string {
   switch (type) {
     case 'in': return 'done'

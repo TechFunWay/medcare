@@ -72,7 +72,7 @@
           <div class="stock-title"><span class="row-index">{{ i + 1 }}</span><b>{{ m.name }}</b><span class="badge" :class="badgeClass(m)">{{ statusLabel(m) }}</span></div>
           <div class="tiny muted stock-meta">
             <span>{{ m.spec || '未填规格' }}</span><span class="dot">·</span>
-            <span class="stock-qty" :class="m.stock_quantity <= 0 ? 'low' : ''">{{ m.stock_quantity }} {{ m.unit }}</span>
+            <span class="stock-qty" :class="m.stock_quantity <= 0 ? 'low' : ''">{{ qtyText(m.stock_quantity, m.unit) }}</span>
             <span class="dot">·</span><span class="supply-days" :class="{ low: m.supply_days !== undefined && Number(m.supply_days) < 7, none: m.supply_days === undefined }" :title="supplyTitle(m)">{{ supplyLabel(m) }}</span>
             <template v-if="m.nearest_expiry"><span class="dot">·</span><span>最近有效期 {{ m.nearest_expiry }}</span></template>
           </div>
@@ -94,7 +94,7 @@
     <div v-else class="list">
       <router-link v-for="(m, i) in items" :key="m.id" :to="'/medicines/' + m.medicine_id" class="card move-card">
         <div class="move-body">
-          <div class="move-title"><span class="row-index">{{ i + 1 }}</span><b>{{ m.medicine_name || '药品' }}</b><span class="badge" :class="movementBadge(m.type)">{{ movementTypeLabel(m.type) }}</span></div>
+          <div class="move-title"><span class="row-index">{{ i + 1 }}</span><b>{{ m.medicine_name || '药品' }}</b><span class="badge" :class="movementBadge(m.type)">{{ movementTypeLabel(m.type) }}</span><span v-if="isDoseCorrected(m)" class="badge corrected">已更正</span></div>
           <div class="tiny muted move-meta">
             <span>{{ entrySourceLabel(m.entry_source) }}</span>
             <template v-if="m.type === 'in'"><span class="dot">·</span><span>{{ channelLabel(m.channel) }}</span></template>
@@ -121,7 +121,7 @@
           <div class="sheet-head"><h2>{{ detailMed.name }} · 库存明细</h2><button class="icon-btn" aria-label="关闭" @click="closeDetail"><AppIcon name="close" /></button></div>
           <div class="sheet-body">
             <p class="tiny muted" style="margin:-2px 0 10px">
-              当前库存 {{ detailMed.stock_quantity }} {{ detailMed.unit }}。入库、出库、盘点与
+              当前库存 {{ qtyText(detailMed.stock_quantity, detailMed.unit) }}。入库、出库、盘点与
               <b>用药计划点完成后的自动出库</b>都会记在这里。
             </p>
             <div v-if="detailLoading && !detailItems.length" class="card muted">加载中…</div>
@@ -129,12 +129,12 @@
             <div v-else class="list">
               <div v-for="(x, i) in detailItems" :key="x.id" class="card move-line">
                 <div class="ml-main">
-                  <div class="ml-top"><span class="row-index">{{ i + 1 }}</span><span class="badge" :class="movementBadge(x.type)">{{ movementTypeLabel(x.type) }}</span><b class="tiny muted">{{ entrySourceLabel(x.entry_source) }}</b></div>
+                  <div class="ml-top"><span class="row-index">{{ i + 1 }}</span><span class="badge" :class="movementBadge(x.type)">{{ movementTypeLabel(x.type) }}</span><span v-if="isDoseCorrected(x)" class="badge corrected">已更正</span><b class="tiny muted">{{ entrySourceLabel(x.entry_source) }}</b></div>
                   <div class="tiny muted ml-meta">{{ formatFull(x.created_at) }}<template v-if="x.reason"> · {{ x.reason }}</template><template v-if="x.actor_name"> · {{ x.actor_name }}</template></div>
                 </div>
                 <div class="ml-right">
                   <b class="ml-delta" :style="{ color: x.quantity_delta >= 0 ? 'var(--mc-primary-strong)' : 'var(--mc-danger)' }">{{ x.quantity_delta > 0 ? '+' : '' }}{{ x.quantity_delta }}</b>
-                  <span class="tiny muted">余 {{ x.quantity_after }} {{ detailMed.unit }}</span>
+                  <span class="tiny muted" :class="{ 'debt-qty': Number(x.quantity_after) < 0 }">{{ remainderText(x.quantity_after, detailMed.unit) }}</span>
                 </div>
               </div>
             </div>
@@ -156,7 +156,7 @@
               <label>药品</label>
               <MedicinePicker :model-value="form.medicineId || ''" :medicines="medicines" placeholder="选择药品" show-stock @update:model-value="pickMedicine" />
             </div>
-            <div v-if="picked" class="tiny muted" style="margin:-6px 0 10px">当前库存：{{ picked.stock_quantity }} {{ picked.unit }}</div>
+            <div v-if="picked" class="tiny muted" style="margin:-6px 0 10px">当前库存：{{ qtyText(picked.stock_quantity, picked.unit) }}</div>
 
             <div v-if="action === 'in'">
               <StockInFields :model-value="inForm" :unit="picked?.unit || ''" @update:model-value="(v) => Object.assign(inForm, v)" />
@@ -191,7 +191,8 @@ import SheetSelect from '../components/SheetSelect.vue'
 import MedicinePicker from '../components/MedicinePicker.vue'
 import DateField from '../components/DateField.vue'
 import { medicineApi, stockApi, type Medicine, type StockMovementItem } from '../api/medcare'
-import { STOCK_CHANNEL_OPTIONS, channelLabel, entrySourceLabel, movementBadge, movementTypeLabel, emptyStockInDraft, stockInQuantity, emptyStockOutDraft, emptyStocktakeDraft, type StockInDraft, type StockOutDraft, type StocktakeDraft } from '../utils/stock'
+import { STOCK_CHANNEL_OPTIONS, channelLabel, entrySourceLabel, movementBadge, movementTypeLabel, qtyText, remainderText, emptyStockInDraft, stockInQuantity, emptyStockOutDraft, emptyStocktakeDraft, type StockInDraft, type StockOutDraft, type StocktakeDraft } from '../utils/stock'
+import { isDoseCorrected } from '../utils/doseFix'
 import StockInFields from '../components/StockInFields.vue'
 import StockOutFields from '../components/StockOutFields.vue'
 import StocktakeFields from '../components/StocktakeFields.vue'

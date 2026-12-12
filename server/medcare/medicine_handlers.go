@@ -1007,6 +1007,8 @@ func handleStockAdjust(db *gorm.DB) gin.HandlerFunc {
             BatchID     uint    `json:"batch_id"`
             NewQuantity float64 `json:"new_quantity"`
             Reason      string  `json:"reason"`
+            // ConfirmDebt 免掉剂量更正欠账的显式确认
+            ConfirmDebt bool `json:"confirm_debt"`
         }
         if err := c.ShouldBindJSON(&in); err != nil || in.BatchID == 0 {
             response.ErrorBadRequest(c, "参数无效")
@@ -1023,6 +1025,11 @@ func handleStockAdjust(db *gorm.DB) gin.HandlerFunc {
         var batch MedicineBatch
         if err := db.Where("id = ? AND book_id = ? AND medicine_id = ?", in.BatchID, m.BookID, m.ID).First(&batch).Error; err != nil {
             response.ErrorNotFound(c, "批次不存在")
+            return
+        }
+        // 呆账批次上的负数是「剂量更正」欠下的药，调回 0 等于免账：必须显式确认（复审 M5）。
+        if batch.QuantityRemaining < 0 && in.NewQuantity > batch.QuantityRemaining && !in.ConfirmDebt {
+            response.Error(c, http.StatusConflict, 2022, fmt.Sprintf("这条批次挂着剂量更正的欠账 %.3g，直接调整等于免掉欠账；确认无误请勾选后再提交", -batch.QuantityRemaining))
             return
         }
         delta := in.NewQuantity - batch.QuantityRemaining

@@ -53,7 +53,7 @@
         <div class="med-body">
           <!-- 药品页只看档案，不提示缺货/临期；库存状态统一在「库存」页看。 -->
           <div class="med-title-row"><b>{{ m.name }}</b><span class="med-tag">{{ categoryLabel(m.category) }}</span><span v-if="(dupNames.get(normName(m.name)) || 0) > 1" class="badge warn" :title="'列表里有 ' + dupNames.get(normName(m.name)) + ' 条同名药品'">重名 {{ dupNames.get(normName(m.name)) }}</span></div>
-          <div class="muted small" style="margin-top:2px">{{ m.spec || '未填规格' }} · <span class="med-qty">{{ m.stock_quantity }} {{ m.unit }}</span><span v-if="m.unit_price"> · ¥{{ m.unit_price }}/{{ m.unit }}</span><span v-if="m.active_plan_count"> · {{ m.active_plan_count }} 个计划</span><span v-if="shortDate(m.updated_at)"> · 更新 {{ shortDate(m.updated_at) }}</span></div>
+          <div class="muted small" style="margin-top:2px">{{ m.spec || '未填规格' }} · <span class="med-qty" :class="{ 'debt-qty': Number(m.stock_quantity) < 0 }">{{ qtyText(m.stock_quantity, m.unit) }}</span><span v-if="m.unit_price"> · ¥{{ m.unit_price }}/{{ m.unit }}</span><span v-if="m.active_plan_count"> · {{ m.active_plan_count }} 个计划</span><span v-if="shortDate(m.updated_at)"> · 更新 {{ shortDate(m.updated_at) }}</span></div>
           <div v-if="m.nearest_expiry" class="tiny muted" style="margin-top:2px">最近有效期 {{ m.nearest_expiry }}</div>
         </div>
         <button v-if="book.canMedicineDelete" class="icon-btn med-del" aria-label="删除药品" title="删除药品" @click.stop="removeMed(m)"><AppIcon name="trash" :size="17" /></button>
@@ -105,6 +105,7 @@ import { logOnly } from '../utils/errors'
 import { useUIStore } from '../stores/ui'
 import { useScanStore } from '../stores/scan'
 import { loadThumb } from '../utils/image'
+import { qtyText } from '../utils/stock'
 import { tryDeleteMedicine } from '../utils/medicine'
 import { formOptions, specOptions, unitOptions } from '../utils/medicineMeta'
 const router = useRouter()

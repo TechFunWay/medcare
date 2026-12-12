@@ -176,6 +176,12 @@ func writeError(c *gin.Context, err error) {
         response.Error(c, http.StatusConflict, 2003, err.Error())
     case errors.Is(err, ErrInvalidTransition):
         response.Error(c, http.StatusConflict, 2004, err.Error())
+    // 剂量更正的两类业务错误必须把原文送到用户眼前（复审 B5/B6）：
+    // 否则「请缩小时间范围」「记录又被改动过」都会退化成 500「操作失败，请稍后重试」。
+    case errors.Is(err, ErrDoseFixTooMany):
+        response.Error(c, http.StatusBadRequest, 2020, err.Error())
+    case errors.Is(err, ErrDoseFixNotRevertible):
+        response.Error(c, http.StatusConflict, 2021, err.Error())
     case errors.Is(err, ErrChannelInvalid):
         response.ErrorBadRequest(c, err.Error())
     case errors.Is(err, ErrInviteInvalid):

@@ -91,6 +91,71 @@ else
   fail "生成日程事件"
 fi
 
+
+# 剂量更正历史出库（REQ-MEDCARE-20261212-001）：改剂量时把历史出库与库存一起改对
+say ""
+say "剂量更正历史出库…"
+DF_START=$(python3 -c "import datetime;print((datetime.date.today()-datetime.timedelta(days=5)).isoformat())")
+DFPLAN=$(curl -sS -X POST "$BASE/api/medcare/books/$BOOK_ID/plans" -H "$AUTH" -H 'Content-Type: application/json' --data-binary "{\"medicine_id\":$MED_ID,\"title\":\"剂量更正冒烟\",\"type\":\"oral\",\"dose_amount\":1,\"dose_unit\":\"片\",\"frequency\":{\"type\":\"daily\",\"times\":[\"09:00\"]},\"start_date\":\"$DF_START\",\"timezone\":\"Asia/Shanghai\"}")
+DFPLAN_ID=$(printf '%s' "$DFPLAN" | json_get "d['data']['plan']['id']")
+DF_VER=$(printf '%s' "$DFPLAN" | json_get "d['data']['plan']['version']")
+DF_IDS=$(curl -sS "$BASE/api/medcare/books/$BOOK_ID/dose-events?plan_id=$DFPLAN_ID&pageSize=40" -H "$AUTH" | json_get "','.join(str(i['id']) for i in d['data']['items'] if i['status']=='pending' and i['local_date']<'$(date +%F)')" 2>/dev/null)
+DF_N=$(python3 -c "import sys;print(len([x for x in sys.argv[1].split(',') if x]))" "$DF_IDS")
+if [ -z "$DFPLAN_ID" ] || [ "$DFPLAN_ID" = "None" ] || [ "$DF_N" -lt 3 ]; then
+  fail "准备历史已完成记录（plan=$DFPLAN_ID n=$DF_N）"
+else
+  curl -sS -X POST "$BASE/api/medcare/books/$BOOK_ID/dose-events/batch-complete" -H "$AUTH" -H 'Content-Type: application/json' -d "{\"ids\":[$DF_IDS]}" >/dev/null
+  S0=$(curl -sS "$BASE/api/medcare/books/$BOOK_ID/medicines/$MED_ID" -H "$AUTH" | json_get "d['data']['stock_quantity']")
+  [ "$S0" = "$((40-DF_N))" ] && pass "补记 ${DF_N} 次后库存 ${S0}" || fail "补记库存（${S0} 期望 $((40-DF_N))）"
+
+  PVD=$(curl -sS -X POST "$BASE/api/medcare/books/$BOOK_ID/plans/$DFPLAN_ID/dose-fix/preview" -H "$AUTH" -H 'Content-Type: application/json' -d '{"dose_amount":2,"dose_unit":"片"}')
+  PV_PROMPT=$(printf '%s' "$PVD" | json_get "str(d['data']['prompt_required']).lower()")
+  PV_COUNT=$(printf '%s' "$PVD" | json_get "d['data']['event_count']")
+  PV_AFTER=$(printf '%s' "$PVD" | json_get "d['data']['stock_after']")
+  [ "$PV_PROMPT" = "true" ] && [ "$PV_COUNT" = "$DF_N" ] && [ "$PV_AFTER" = "$((40-2*DF_N))" ] \
+    && pass "preview 给出 $PV_COUNT 条与库存前后" || fail "preview（prompt=${PV_PROMPT} count=${PV_COUNT} after=${PV_AFTER}）"
+
+  FIX=$(curl -sS -X PUT "$BASE/api/medcare/books/$BOOK_ID/plans/$DFPLAN_ID" -H "$AUTH" -H 'Content-Type: application/json' --data-binary "{\"medicine_id\":$MED_ID,\"title\":\"剂量更正冒烟\",\"type\":\"oral\",\"dose_amount\":2,\"dose_unit\":\"片\",\"frequency\":{\"type\":\"daily\",\"times\":[\"09:00\"]},\"start_date\":\"$DF_START\",\"timezone\":\"Asia/Shanghai\",\"version\":$DF_VER,\"dose_correction\":{\"action\":\"correct\",\"scope\":\"plan\"}}")
+  FIX_ID=$(printf '%s' "$FIX" | json_get "d['data']['dose_fix']['id']")
+  S1=$(curl -sS "$BASE/api/medcare/books/$BOOK_ID/medicines/$MED_ID" -H "$AUTH" | json_get "d['data']['stock_quantity']")
+  [ -n "$FIX_ID" ] && [ "$FIX_ID" != "None" ] && [ "$S1" = "$((40-2*DF_N))" ] \
+    && pass "更正落库：库存 $S0 → $S1" || fail "更正未生效（fix=${FIX_ID} 库存=${S1}）"
+
+  OUTS=$(curl -sS "$BASE/api/medcare/books/$BOOK_ID/medicines/$MED_ID/stock-movements?pageSize=60&type=out" -H "$AUTH")
+  OUT_CORR_N=$(printf '%s' "$OUTS" | json_get "len([i for i in d['data']['items'] if i.get('corrected_at')])")
+  OUT_CORR_OK=$(printf '%s' "$OUTS" | json_get "str(all(abs(i['quantity_delta']+2)<1e-9 for i in d['data']['items'] if i.get('corrected_at'))).lower()")
+  # 就地改写（用户 2026-12-12 定的 B 方案）：被更正的记录仍只有一条出库流水、数量已是 -2；
+  # 本用例前段还留了一条历史 out（打卡后撤销完成那条），所以只按 corrected_at 计数比对。
+  [ "$OUT_CORR_N" = "$DF_N" ] && [ "$OUT_CORR_OK" = "true" ] \
+    && pass "明细中 ${OUT_CORR_N} 条被改写为 -2（未追加更正流水）" || fail "出库明细异常（改写 ${OUT_CORR_N}/${DF_N} 条，全为 -2=${OUT_CORR_OK}）"
+
+  DF_VER2=$(curl -sS "$BASE/api/medcare/books/$BOOK_ID/plans/$DFPLAN_ID" -H "$AUTH" | json_get "d['data']['plan']['version']")
+  AGAIN=$(curl -sS -X PUT "$BASE/api/medcare/books/$BOOK_ID/plans/$DFPLAN_ID" -H "$AUTH" -H 'Content-Type: application/json' --data-binary "{\"medicine_id\":$MED_ID,\"title\":\"剂量更正冒烟\",\"type\":\"oral\",\"dose_amount\":2,\"dose_unit\":\"片\",\"frequency\":{\"type\":\"daily\",\"times\":[\"09:00\"]},\"start_date\":\"$DF_START\",\"timezone\":\"Asia/Shanghai\",\"version\":$DF_VER2,\"dose_correction\":{\"action\":\"correct\",\"scope\":\"plan\"}}")
+  AGAIN_FIX=$(printf '%s' "$AGAIN" | json_get "str(d['data']['dose_fix'])")
+  [ "$AGAIN_FIX" = "None" ] && pass "重复提交幂等（不再扣减）" || fail "重复提交仍产生更正（${AGAIN_FIX}）"
+
+  UN=$(curl -sS -X POST "$BASE/api/medcare/books/$BOOK_ID/dose-fixes/$FIX_ID/undo" -H "$AUTH" -H 'Content-Type: application/json' -d "{}")
+  S2=$(curl -sS "$BASE/api/medcare/books/$BOOK_ID/medicines/$MED_ID" -H "$AUTH" | json_get "d['data']['stock_quantity']")
+  [ "$(printf '%s' "$UN" | json_get "d['code']")" = "0" ] && [ "$S2" = "$S0" ] \
+    && pass "撤销还原库存 $S2" || fail "撤销异常（code=$(printf '%s' "$UN" | json_get "d['code']") 库存=${S2}）"
+  UN2=$(curl -sS -X POST "$BASE/api/medcare/books/$BOOK_ID/dose-fixes/$FIX_ID/undo" -H "$AUTH" -H 'Content-Type: application/json' -d "{}" | json_get "d['code']")
+  [ "$UN2" != "0" ] && pass "重复撤销被拒" || fail "重复撤销未被拒"
+
+  # 「从今往后」调整入口也必须执行更正（v0.6.0 复审阻断：后端曾静默丢弃 adjust 的 dose_correction，
+  # 弹窗承诺了数字却什么都没改）。断言 dose_fix 真的落了，再撤销还原现场给后面的用例。
+  ADJ_EV=$(curl -sS "$BASE/api/medcare/books/$BOOK_ID/dose-events?plan_id=$DFPLAN_ID&pageSize=40" -H "$AUTH" | json_get "next((str(i['id'])+':'+str(i['version']) for i in d['data']['items'] if i['status']=='done'), '0:0')")
+  ADJ_ID=${ADJ_EV%%:*}; ADJ_VER=${ADJ_EV##*:}
+  ADJ=$(curl -sS -X POST "$BASE/api/medcare/books/$BOOK_ID/dose-events/$ADJ_ID/adjust" -H "$AUTH" -H 'Content-Type: application/json' --data-binary "{\"version\":$ADJ_VER,\"adjustment_type\":\"self\",\"scope\":\"from_now\",\"changes\":{\"medicine_id\":$MED_ID,\"title\":\"剂量更正冒烟\",\"type\":\"oral\",\"dose_amount\":3,\"dose_unit\":\"片\",\"frequency\":{\"type\":\"daily\",\"times\":[\"09:00\"]},\"start_date\":\"$DF_START\",\"timezone\":\"Asia/Shanghai\"},\"dose_correction\":{\"action\":\"correct\",\"scope\":\"plan\"},\"note\":\"冒烟调整入口\"}")
+  ADJ_CNT=$(printf '%s' "$ADJ" | json_get "d['data']['dose_fix']['event_count'] if d['data'].get('dose_fix') else 0")
+  [ "${ADJ_CNT:-0}" -ge 1 ] && pass "调整入口触发更正（${ADJ_CNT} 条）" || fail "调整入口丢弃了更正（dose_fix 条数=${ADJ_CNT:-0}）"
+  ADJ_FIX_ID=$(printf '%s' "$ADJ" | json_get "d['data']['dose_fix']['id'] if d['data'].get('dose_fix') else 0")
+  [ "$ADJ_FIX_ID" != "0" ] && [ -n "$ADJ_FIX_ID" ] && curl -sS -X POST "$BASE/api/medcare/books/$BOOK_ID/dose-fixes/$ADJ_FIX_ID/undo" -H "$AUTH" -H 'Content-Type: application/json' -d "{}" >/dev/null
+
+  NEVER=$(curl -sS -X PUT "$BASE/api/medcare/books/$BOOK_ID/plans/$DFPLAN_ID" -H "$AUTH" -H 'Content-Type: application/json' --data-binary "{\"medicine_id\":$MED_ID,\"title\":\"剂量更正冒烟\",\"type\":\"oral\",\"dose_amount\":3,\"dose_unit\":\"片\",\"frequency\":{\"type\":\"daily\",\"times\":[\"09:00\"]},\"start_date\":\"$DF_START\",\"timezone\":\"Asia/Shanghai\",\"dose_correction\":{\"action\":\"keep_future\",\"scope\":\"plan\"}}")
+  NEVER_FIX=$(printf '%s' "$NEVER" | json_get "str(d['data']['dose_fix'])")
+  [ "$NEVER_FIX" = "None" ] && pass "只改未来不动历史" || fail "只改未来却更正了（${NEVER_FIX}）"
+fi
+
 INVITE=$(curl -sS -X POST "$BASE/api/medcare/books/$BOOK_ID/invites" -H "$AUTH" -H 'Content-Type: application/json' -d '{"role":"manager","expires_hours":168,"max_uses":5}')
 TOKEN2=$(printf '%s' "$INVITE" | json_get "d['data']['token']")
 [ -n "$TOKEN2" ] && pass "生成邀请" || fail "生成邀请"

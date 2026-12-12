@@ -88,6 +88,11 @@ func handleTransferMedicine(db *gorm.DB) gin.HandlerFunc {
                 // 源本成员不一定在目标本，迁移后取消这些事件未发的提醒，避免错发给别人。
                 tx.Model(&NotificationJob{}).Where("book_id = ? AND event_id IN ? AND status IN ?", sourceBookID, eventIDs, []string{JobPending, JobRetry}).Updates(map[string]interface{}{"status": JobCanceled, "last_error_message": "用药数据已转移到其它用药本"})
             }
+            // 剂量更正批次与明细要跟着药品走，否则目标本撤销更正时按 book_id 找不到批次（复审 B8）。
+            for _, pid := range planIDs {
+                moveDoseCorrections(tx, sourceBookID, target.ID, pid, 0)
+            }
+            moveDoseCorrections(tx, sourceBookID, target.ID, 0, medicine.ID)
             return nil
         })
         if err != nil {
@@ -135,8 +140,11 @@ func handleTransferPlan(db *gorm.DB) gin.HandlerFunc {
             tx.Model(&PlanAdjustment{}).Where("book_id = ? AND plan_id = ?", sourceBookID, plan.ID).Update("book_id", target.ID)
             if len(eventIDs) > 0 {
                 tx.Model(&StockAllocation{}).Where("book_id = ? AND event_id IN ?", sourceBookID, eventIDs).Update("book_id", target.ID)
+                // 出库流水必须一起搬：留在源本会让目标本改剂量时找不到流水、撤销记录一律 404（复审 B8）。
+                tx.Model(&StockMovement{}).Where("book_id = ? AND event_id IN ?", sourceBookID, eventIDs).Update("book_id", target.ID)
                 tx.Model(&NotificationJob{}).Where("book_id = ? AND event_id IN ? AND status IN ?", sourceBookID, eventIDs, []string{JobPending, JobRetry}).Updates(map[string]interface{}{"status": JobCanceled, "last_error_message": "用药数据已转移到其它用药本"})
             }
+            moveDoseCorrections(tx, sourceBookID, target.ID, plan.ID, 0)
             return nil
         })
         if err != nil {
@@ -147,3 +155,24 @@ func handleTransferPlan(db *gorm.DB) gin.HandlerFunc {
         response.Success(c, gin.H{"ok": true, "target_book_id": target.ID, "target_book_name": target.Name, "moved_events": movedEvents})
     }
 }
+
+// moveDoseCorrections 把剂量更正批次与明细一起迁到目标用药本。
+// 更正明细里记着 batch_id / movement_id，跨本后若还留在源本，
+// 目标本撤销更正会因按 book_id 查不到批次而失败（复审 B8）。
+func moveDoseCorrections(tx *gorm.DB, sourceBookID, targetBookID, planID, medicineID uint) {
+    q := tx.Model(&PlanDoseCorrection{}).Where("book_id = ?", sourceBookID)
+    if planID > 0 {
+        q = q.Where("plan_id = ?", planID)
+    }
+    if medicineID > 0 {
+        q = q.Where("medicine_id = ?", medicineID)
+    }
+    var ids []uint
+    q.Session(&gorm.Session{}).Pluck("id", &ids)
+    if len(ids) == 0 {
+        return
+    }
+    tx.Model(&PlanDoseCorrection{}).Where("id IN ?", ids).UpdateColumn("book_id", targetBookID)
+    tx.Model(&PlanDoseCorrectionItem{}).Where("book_id = ? AND correction_id IN ?", sourceBookID, ids).UpdateColumn("book_id", targetBookID)
+}
+

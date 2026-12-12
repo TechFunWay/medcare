@@ -9,6 +9,7 @@ import (
 )
 
 type Config struct {
+	Host               string
 	Port               int
 	DataDir            string
 	WebDir             string
@@ -49,6 +50,7 @@ type Config struct {
 var C Config
 
 func Parse() Config {
+	flag.StringVar(&C.Host, "host", "0.0.0.0", "服务监听地址（默认 0.0.0.0，局域网可访问；只允许本机访问可填 127.0.0.1，环境变量 HOST）")
 	flag.IntVar(&C.Port, "port", 8913, "服务监听端口（环境变量 PORT）")
 	flag.StringVar(&C.DataDir, "data-dir", "./data", "数据目录：数据库、上传文件、日志（环境变量 DATA_DIR）")
 	flag.StringVar(&C.WebDir, "web-dir", "./", "前端静态文件目录")
@@ -95,6 +97,9 @@ func Parse() Config {
 		if i, err := strconv.Atoi(v); err == nil {
 			C.Port = i
 		}
+	}
+	if v := os.Getenv("HOST"); v != "" {
+		C.Host = v
 	}
 	if v := os.Getenv("DATA_DIR"); v != "" {
 		C.DataDir = v
@@ -211,10 +216,18 @@ func PrintHelp() {
 
 用法:
   medcare [选项]
+  medcare setup           交互式配置并默认后台启动
+  medcare start           按保存的配置后台启动（--open 启动后打开浏览器）
+  medcare stop            停止后台服务
+  medcare restart         重启后台服务
+  medcare status          查看后台服务状态、访问地址、PID 与日志
   medcare help            显示本帮助
   medcare -version        显示版本信息
 
 启动参数:
+  -host string
+        服务监听地址（默认 0.0.0.0 全部网卡，局域网可访问；
+        只允许本机访问可填 127.0.0.1，环境变量 HOST）
   -port int
         服务监听端口（默认 8913，环境变量 PORT）
   -data-dir string
@@ -253,7 +266,7 @@ func PrintHelp() {
         显示本帮助
 
 环境变量:
-  PORT、DATA_DIR、DB_PATH、ENV、RATE_LIMIT、CORS_ORIGIN、LOG_RETENTION_DAYS、
+  HOST、PORT、DATA_DIR、DB_PATH、ENV、RATE_LIMIT、CORS_ORIGIN、LOG_RETENTION_DAYS、
   LOG_CONSOLE、DEVICE_TYPE、DISABLE_STATS
   环境变量的优先级高于启动参数。
 

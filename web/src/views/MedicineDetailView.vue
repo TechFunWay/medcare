@@ -51,7 +51,7 @@
       <template v-else-if="tab === 'stock'">
         <div class="card stock-hero">
           <div class="eyebrow">当前库存</div>
-          <div class="stock-line"><span class="stock-num" :class="stockQtyClass">{{ medicine.stock_quantity }}</span><span class="muted stock-unit">{{ medicine.unit }}</span><span class="badge" :class="[stockBadge, { blink: isLowStock }]" style="margin-left:auto">{{ stockLabel }}</span></div>
+          <div class="stock-line"><span class="stock-num" :class="stockQtyClass">{{ qtyText(medicine.stock_quantity) }}</span><span class="muted stock-unit">{{ medicine.unit }}</span><span class="badge" :class="[stockBadge, { blink: isLowStock }]" style="margin-left:auto">{{ stockLabel }}</span></div>
           <div class="muted small" style="margin-top:3px">{{ medicine.spec || '未填规格' }}<span v-if="medicine.nearest_expiry"> · 最近有效期 {{ medicine.nearest_expiry }}</span></div>
           <div class="progress-track" style="margin-top:10px"><span :style="{ width: stockPercent + '%' }" /></div>
           <div class="tiny muted" style="margin-top:3px">低库存阈值 {{ medicine.low_stock_threshold ? medicine.low_stock_threshold + ' ' + medicine.unit : '未设置' }}</div>
@@ -66,9 +66,13 @@
           <div v-if="!batches.length" class="card muted">暂无批次</div>
           <div v-else class="list">
             <div v-for="(b, i) in batches" :key="b.id" class="card batch-card">
-              <div class="batch-head"><span class="row-index">{{ i + 1 }}</span><b>{{ b.batch_no || '无批号' }}</b><span class="badge" :class="b.quantity_remaining <= 0 ? 'pending' : 'done'">{{ b.quantity_remaining }} / {{ b.quantity_initial }} {{ medicine.unit }}</span></div>
+              <div class="batch-head"><span class="row-index">{{ i + 1 }}</span><b>{{ b.batch_no || '无批号' }}</b><span class="badge" :class="Number(b.quantity_remaining) < 0 ? 'missed' : Number(b.quantity_remaining) <= 0 ? 'pending' : 'done'">{{ batchQtyText(b.quantity_remaining, b.quantity_initial, medicine.unit) }}</span></div>
               <div class="tiny muted" style="margin-top:3px">有效期 {{ b.expiry_date || '未设置' }} · 入库 {{ formatDate(b.received_at) }}</div>
-              <button v-if="b.editable && book.canMedicineEdit" type="button" class="btn btn-ghost btn-xs" style="margin-top:6px" @click="openEditBatch(b.id)"><AppIcon name="edit" :size="14" />修改入库</button>
+              <div v-if="Number(b.quantity_remaining) < 0" class="tiny debt-tip" style="margin-top:3px">这条批次挂着剂量更正留下的欠账，下次入库会自动正负相抵</div>
+              <div class="batch-actions">
+                <button v-if="b.editable && book.canMedicineEdit" type="button" class="btn btn-ghost btn-xs" @click="openEditBatch(b.id)"><AppIcon name="edit" :size="14" />修改入库</button>
+                <button v-if="book.canMedicineEdit" type="button" class="btn btn-ghost btn-xs" @click="openBatchAdjust(b)">调整这批库存</button>
+              </div>
             </div>
           </div>
         </div>
@@ -89,7 +93,7 @@
         <div v-else class="list">
           <div v-for="(m, i) in movements" :key="m.id" class="card move-card">
             <div class="move-body">
-              <div class="move-title"><span class="row-index">{{ i + 1 }}</span><span class="badge" :class="movementBadge(m.type)">{{ movementTypeLabel(m.type) }}</span><b v-if="m.entry_source || m.channel" class="tiny muted">{{ entrySourceLabel(m.entry_source) }}<template v-if="m.type === 'in'"> · {{ channelLabel(m.channel) }}</template></b></div>
+              <div class="move-title"><span class="row-index">{{ i + 1 }}</span><span class="badge" :class="movementBadge(m.type)">{{ movementTypeLabel(m.type) }}</span><span v-if="isDoseCorrected(m)" class="badge corrected">已更正</span><b v-if="m.entry_source || m.channel" class="tiny muted">{{ entrySourceLabel(m.entry_source) }}<template v-if="m.type === 'in'"> · {{ channelLabel(m.channel) }}</template></b></div>
               <div class="tiny muted" style="margin-top:2px">{{ formatDate(m.created_at) }}<template v-if="m.reason"> · {{ m.reason }}</template></div>
             </div>
             <div style="display:flex;align-items:center;gap:8px">
@@ -161,6 +165,24 @@
           </form>
         </section>
       </div>
+      <!-- 调整某一批的库存余量；挂着剂量更正欠账的批次会先被后端拒绝，再原地展开确认勾选（禁原生弹窗） -->
+      <div v-if="showBatchAdjust" class="sheet-backdrop" @click.self="showBatchAdjust=false">
+        <section class="sheet" role="dialog" aria-modal="true">
+          <div class="sheet-grab" />
+          <div class="sheet-head"><div><div class="eyebrow">批次</div><h2>调整这批库存</h2></div><button class="icon-btn" aria-label="关闭" @click="showBatchAdjust=false"><AppIcon name="close" /></button></div>
+          <form class="sheet-body" @submit.prevent="submitBatchAdjust">
+            <p class="tiny muted" style="margin:-2px 0 10px">批号 {{ batchAdjust?.batch_no || '无批号' }}，当前余量 <span :class="{ 'debt-qty': Number(batchAdjust?.quantity_remaining) < 0 }">{{ qtyText(batchAdjust?.quantity_remaining, medicine?.unit || '') }}</span>。调整会写一条库存流水。</p>
+            <p v-if="Number(batchAdjust?.quantity_remaining) < 0" class="tiny debt-tip" style="margin:-6px 0 10px">这是剂量更正留下的欠账：把余量调高等于免掉这笔欠账，要在下面勾选确认才会生效。</p>
+            <div class="field"><label>调整后余量（{{ medicine?.unit || '单位' }}）</label><input v-model.number="batchAdjustForm.new_quantity" type="number" min="0" step="0.01" class="input" /></div>
+            <div class="field"><label>调整原因（必填）</label><input v-model="batchAdjustForm.reason" class="input" placeholder="例如：补录漏记的出库 / 核对实物" /></div>
+            <div v-if="batchAdjustWarn" class="debt-box">
+              <p class="small">{{ batchAdjustWarn }}</p>
+              <label class="debt-check"><input v-model="batchAdjustForm.confirm" type="checkbox" /><span>我确认免掉这笔欠账（{{ batchDebtText }}）</span></label>
+            </div>
+            <div class="sheet-foot"><button type="button" class="btn btn-outline btn-block" @click="showBatchAdjust=false">取消</button><button class="btn btn-primary btn-block" :disabled="saving">{{ saving ? '提交中…' : '确认调整' }}</button></div>
+          </form>
+        </section>
+      </div>
     </Teleport>
   </div>
 </template>
@@ -176,7 +198,8 @@ import { formOptions, packageSpecOptions, specOptions, unitOptions } from '../ut
 import DateField from '../components/DateField.vue'
 import SheetSelect from '../components/SheetSelect.vue'
 import { medicineApi, type Medicine } from '../api/medcare'
-import { STOCK_CHANNEL_OPTIONS, channelLabel, entrySourceLabel, movementBadge, movementTypeLabel, emptyStockInDraft, stockInQuantity, emptyStockOutDraft, emptyStocktakeDraft, type StockInDraft, type StockOutDraft, type StocktakeDraft } from '../utils/stock'
+import { STOCK_CHANNEL_OPTIONS, batchQtyText, channelLabel, emptyStockInDraft, emptyStockOutDraft, emptyStocktakeDraft, entrySourceLabel, movementBadge, movementTypeLabel, qtyText, stockInQuantity, type StockInDraft, type StockOutDraft, type StocktakeDraft } from '../utils/stock'
+import { DOSE_FIX_ERR_DEBT_CONFIRM, doseFixErrorCode, doseFixErrorMessage, formatQty, isDoseCorrected } from '../utils/doseFix'
 import StockInFields from '../components/StockInFields.vue'
 import StockOutFields from '../components/StockOutFields.vue'
 import StocktakeFields from '../components/StocktakeFields.vue'
@@ -203,6 +226,11 @@ const hasMore = ref(false)
 const showStockIn = ref(false)
 const showStockOut = ref(false)
 const showStocktake = ref(false)
+// 调整某一批的余量（走 /medicines/:id/stock-adjust）；挂着剂量更正欠账的批次要先吃一次 2022 才展开确认勾选。
+const showBatchAdjust = ref(false)
+const batchAdjust = ref<any>(null)
+const batchAdjustForm = reactive<{ new_quantity: number; reason: string; confirm: boolean }>({ new_quantity: 0, reason: '', confirm: false })
+const batchAdjustWarn = ref('')
 const showEditBatch = ref(false)
 const editBatch = ref<any>(null)
 // 修改入库记录时可改归属药品：列出本用药本里未删除的药品。
@@ -229,7 +257,16 @@ const isLowStock = computed(() => medicine.value?.stock_status === 'low' || medi
 const stockQtyClass = computed(() => isLowStock.value ? 'stock-qty-low' : 'stock-qty-ok')
 const stockBadge = computed(() => isLowStock.value || medicine.value?.stock_status === 'expired' ? 'missed' : medicine.value?.stock_status === 'expiring' ? 'warn' : 'done')
 const stockLabel = computed(() => medicine.value?.stock_status === 'out' ? '缺货' : medicine.value?.stock_status === 'low' ? '库存不足' : medicine.value?.stock_status === 'expired' ? '已过期' : medicine.value?.stock_status === 'expiring' ? '临期' : '正常')
-const stockPercent = computed(() => medicine.value && medicine.value.low_stock_threshold > 0 ? Math.min(100, Math.round(medicine.value.stock_quantity / medicine.value.low_stock_threshold * 100)) : (medicine.value?.stock_quantity ? 100 : 0))
+// 进度条必须落在 0–100：库存为负（剂量更正欠账）时不能算出负百分比，否则 CSS 宽度非法、进度条反而画满。
+const stockPercent = computed(() => {
+  const m = medicine.value
+  if (!m) return 0
+  const qty = Number(m.stock_quantity) || 0
+  const threshold = Number(m.low_stock_threshold) || 0
+  if (qty <= 0) return 0
+  if (threshold <= 0) return 100
+  return Math.max(0, Math.min(100, Math.round((qty / threshold) * 100)))
+})
 import { formatDate } from '../utils/date'
 async function load() {
   if (!book.currentId) return
@@ -337,6 +374,43 @@ async function onBatchSaved() {
   await load()
   await loadMoves(true)
 }
+// 欠账数量直接取后端给的批次余量，前端不估算
+const batchDebtText = computed(() => formatQty(Math.abs(Number(batchAdjust.value?.quantity_remaining || 0))) + ' ' + (medicine.value?.unit || ''))
+/** 打开「调整这批库存」：预填当前余量，原因必填，确认框默认不勾。 */
+function openBatchAdjust(b: any) {
+  batchAdjust.value = b
+  batchAdjustForm.new_quantity = Math.max(0, Number(b?.quantity_remaining || 0))
+  batchAdjustForm.reason = ''
+  batchAdjustForm.confirm = false
+  batchAdjustWarn.value = ''
+  showBatchAdjust.value = true
+}
+async function submitBatchAdjust() {
+  if (!book.currentId || !medicine.value || !batchAdjust.value) return
+  if (!(Number(batchAdjustForm.new_quantity) >= 0)) { ui.showToast('请填写调整后余量', 'error'); return }
+  if (!batchAdjustForm.reason.trim()) { ui.showToast('请填写调整原因', 'error'); return }
+  if (batchAdjustWarn.value && !batchAdjustForm.confirm) { ui.showToast('要免掉这笔欠账，请先勾上确认框', 'error'); return }
+  saving.value = true
+  try {
+    await medicineApi.stockAdjust(book.currentId, medicine.value.id, {
+      batch_id: batchAdjust.value.id,
+      new_quantity: Number(batchAdjustForm.new_quantity),
+      reason: batchAdjustForm.reason.trim(),
+      confirm_debt: !!batchAdjustForm.confirm,
+    })
+    showBatchAdjust.value = false
+    ui.showToast('已调整这批库存')
+    await load()
+    if (tab.value === 'moves') await loadMoves(true)
+  } catch (e: any) {
+    // 2022＝这条批次挂着欠账：把后端原文留在弹层里，展开勾选让用户自己确认，不弹窗、不静默重试
+    if (doseFixErrorCode(e) === DOSE_FIX_ERR_DEBT_CONFIRM) {
+      batchAdjustWarn.value = doseFixErrorMessage(e, '这条批次挂着剂量更正的欠账，调整它等于免掉欠账')
+    } else {
+      ui.showToast(doseFixErrorMessage(e, '调整失败'), 'error')
+    }
+  } finally { saving.value = false }
+}
 function openStocktake() {
   Object.assign(stocktakeForm, emptyStocktakeDraft(Number(medicine.value?.stock_quantity || 0)))
   showStocktake.value = true
@@ -411,6 +485,11 @@ watch(() => book.currentId, () => { router.replace('/medicines') })
 .batch-card { padding: 10px 12px; }
 .batch-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
 .batch-head b { min-width: 0; overflow-wrap: anywhere; }
+.batch-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.debt-tip { color: var(--mc-danger); }
+.debt-box { margin-top: 4px; padding: 9px 10px; border-radius: 12px; background: var(--mc-danger-soft); color: var(--mc-text); line-height: 1.6; }
+.debt-check { display: flex; align-items: flex-start; gap: 7px; margin-top: 7px; font-size: 12.5px; font-weight: 700; color: var(--mc-danger); }
+.debt-check input { width: 17px; height: 17px; margin: 1px 0 0; accent-color: var(--mc-danger); }
 .move-card { padding: 10px 12px; display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
 .move-body { min-width: 0; }
 .move-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

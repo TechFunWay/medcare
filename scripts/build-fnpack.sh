@@ -78,18 +78,31 @@ for ARCH in "amd64" "arm64"; do
   if [ "$ARCH" = "amd64" ]; then FILE_ARCH="x86"; fi
   echo "Building fnOS package for ${ARCH}..."
 
-  echo "  Compiling Go binary via Docker (CGO_ENABLED=1, linux/${ARCH})..."
-  docker run --rm \
-    -v "${ROOT_DIR}/server:/src" \
-    -v "go-build-cache:/root/.cache/go-build" \
-    -v "go-mod-cache:/go/pkg/mod" \
-    -w /src \
-    --platform "linux/${ARCH}" \
-    -e "LDFLAGS=${LDFLAGS}" \
-    -e "ARCH=${ARCH}" \
-    -e "APK_MIRROR=${APK_MIRROR:-}" \
-    golang:1.26-alpine \
-    sh -c 'if [ -n "$APK_MIRROR" ]; then sed -i "s#https://dl-cdn.alpinelinux.org/alpine#$APK_MIRROR#" /etc/apk/repositories; fi; apk add --no-cache gcc musl-dev && CGO_ENABLED=1 go build -ldflags "$LDFLAGS -extldflags -static" -o "medcare-linux-${ARCH}" .'
+  # 本机 zig cc 交叉编译，**不再用 Docker 编译 Go**（2026-12-06 用户定调）：
+  # Apple Silicon 上 docker --platform linux/amd64 走 QEMU，go build 会随机 SIGSEGV。
+  # Docker 只用于镜像构建（build-docker*）。
+  if [ -z "${ZIG:-}" ]; then
+    for cand in "$ROOT_DIR"/../tmp/tools/zig-*/zig "$HOME/tools/zig/zig" "$(command -v zig 2>/dev/null || true)"; do
+      if [ -x "$cand" ]; then ZIG="$cand"; break; fi
+    done
+  fi
+  if [ -z "${ZIG:-}" ] || [ ! -x "$ZIG" ]; then
+    echo "错误：未找到 zig（brew install zig，或设 ZIG=/path/to/zig）" >&2
+    exit 1
+  fi
+  export GOCACHE="${GOCACHE:-$ROOT_DIR/../tmp/tools/go-build-cache}"
+  export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$ROOT_DIR/../tmp/tools/zig-cache}"
+  export ZIG_LOCAL_CACHE_DIR="${ZIG_LOCAL_CACHE_DIR:-$ROOT_DIR/../tmp/tools/zig-cache-local}"
+  mkdir -p "$GOCACHE" "$ZIG_GLOBAL_CACHE_DIR" "$ZIG_LOCAL_CACHE_DIR"
+  case "${ARCH}" in
+    amd64) ZIG_TARGET="x86_64-linux-musl" ;;
+    arm64) ZIG_TARGET="aarch64-linux-musl" ;;
+    *) echo "错误：不支持的 Linux 架构：${ARCH}" >&2; exit 1 ;;
+  esac
+  echo "  Compiling Go binary with zig cc (CGO_ENABLED=1, linux/${ARCH}, target $ZIG_TARGET)..."
+  ( cd "$ROOT_DIR/server" && \
+    CGO_ENABLED=1 GOOS=linux GOARCH="${ARCH}" CC="$ZIG cc -target $ZIG_TARGET" \
+      go build -ldflags "${LDFLAGS} -extldflags -static" -o "medcare-linux-${ARCH}" . )
 
   # Prepare build directory
   BUILD_PACK="${BUILD_DIR}/${APP_NAME}_${ARCH}"

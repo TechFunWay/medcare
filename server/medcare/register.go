@@ -17,6 +17,7 @@ func init() {
         &MedicationBook{}, &BookMember{}, &BookInvite{},
         &Medicine{}, &MedicineBatch{}, &StockMovement{}, &StockAllocation{}, &CareLocation{},
         &Plan{}, &PlanAdjustment{}, &DoseEvent{},
+    &PlanDoseCorrection{}, &PlanDoseCorrectionItem{},
         &PrescriptionImport{}, &BookImage{},
         &NotificationChannel{}, &NotificationJob{}, &NotificationAttempt{}, &InAppNotification{},
         &UserPreference{}, &SystemNotificationConfig{}, &SystemAIConfig{}, &SystemOCRConfig{}, &BookRevision{},
@@ -34,6 +35,9 @@ func init() {
     sysconfig.RegisterConfig(sysconfig.ConfigDef{Key: "medcare_default_theme_mode", Scope: sysconfig.ScopeSystem, Type: sysconfig.TypeSelect, Default: "system", Public: true, Group: "appearance", Label: "默认主题模式", Description: "新用户默认的亮/暗模式：system 跟随系统、light 亮色、dark 暗色", Options: []string{"system", "light", "dark"}})
     sysconfig.RegisterConfig(sysconfig.ConfigDef{Key: "medcare_default_theme_brand", Scope: sysconfig.ScopeSystem, Type: sysconfig.TypeSelect, Default: "a", Public: true, Group: "appearance", Label: "默认主题配色", Description: "新用户默认的配色方案：a 温润药本、b 清风医疗、c 深夜护航、d 柔光珊瑚、e 素简黑白、f 海盐青柠、g 紫丁护理、h 暖咖玫瑰、i 琥珀晨光、j 樱粉心意", Options: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}})
 	sysconfig.RegisterConfig(sysconfig.ConfigDef{Key: "medcare_register_approval", Scope: sysconfig.ScopeSystem, Type: sysconfig.TypeBool, Default: "false", Public: true, Group: "security", Label: "普通用户注册需审核", Description: "打开后，新注册的普通账号需管理员在「用户管理」里通过审核才能登录；首个注册的管理员不受影响。"})
+	// 改剂量时是否提示一并更正历史出库与库存（REQ-MEDCARE-20261212-001）。
+	// never 时行为与旧版一致：只影响未来未完成事件，历史与库存不动。
+	sysconfig.RegisterConfig(sysconfig.ConfigDef{Key: "medcare_dose_change_correction_prompt", Scope: sysconfig.ScopeSystem, Type: sysconfig.TypeSelect, Default: "ask", Public: false, Group: "plan", Label: "改剂量时提示更正历史出库", Description: "ask：修改「每次剂量」时，提示是否一并更正这段时间的历史出库明细与库存（允许扣成负数，下次入库自动补平）；never：不提示，只影响未来。", Options: []string{"ask", "never"}})
 	// 药品基础信息的可选字典（剂型 / 规格 / 单位 / 包装规格），由超级管理员在「偏好设置」里维护，
 	// 存成逗号分隔的字符串，公开可读，供各页面下拉使用；为空时前端回落到内置默认值。
 	for _, d := range []struct{ key, label, desc string }{
@@ -172,6 +176,10 @@ func setupAuthRoutes(api *gin.RouterGroup, db *gorm.DB) {
     book.POST("/plans/:id/end", requirePermission(db, PermPlanEdit), handlePlanStatus(db, PlanEnded))
     book.POST("/plans/:id/transfer", requirePermission(db, PermPlanEdit), handleTransferPlan(db))
     book.DELETE("/plans/:id", requirePermission(db, PermPlanDelete), handleDeletePlan(db))
+    // 剂量更正历史出库（REQ-MEDCARE-20261212-001）：preview 只读；撤销会动库存，另要「药品 · 修改」格。
+    book.POST("/plans/:id/dose-fix/preview", requirePermission(db, PermPlanView), handlePreviewDoseFix(db))
+    book.GET("/dose-fixes", requirePermission(db, PermPlanView), handleListDoseFixes(db))
+    book.POST("/dose-fixes/:id/undo", requirePermission(db, PermPlanEdit), handleUndoDoseFix(db))
 
     // 今日与日历：查看 / 点提醒 / 点完成三格。
     book.GET("/dashboard", requirePermission(db, PermTodayView), handleDashboard(db))

@@ -10,6 +10,36 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
+# 把 zip 里的时间戳、权限、扩展字段等打包机元数据固定（对齐 rental 参考实现：
+# 对外发行的包不应带上打包机的账号与修改时间）。
+sanitize_zip_metadata() {
+  local archive=$1
+  python3 - "$archive" <<'PY'
+import os
+import sys
+import zipfile
+
+archive = sys.argv[1]
+tmp = archive + ".sanitized"
+with zipfile.ZipFile(archive, "r") as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
+    dst.comment = b""
+    for info in src.infolist():
+        name = info.filename
+        basename = name.rsplit("/", 1)[-1]
+        if basename == ".DS_Store" or basename.startswith("._"):
+            continue
+        clean = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+        clean.compress_type = zipfile.ZIP_DEFLATED
+        clean.create_system = 0
+        clean.external_attr = 0x10 if info.is_dir() else 0x20
+        clean.internal_attr = 0
+        clean.extra = b""
+        clean.comment = b""
+        dst.writestr(clean, src.read(info))
+os.replace(tmp, archive)
+PY
+}
+
 APP_NAME="medcare"
 PKG_PREFIX="techfunway-medcare"
 VERSION=$(cat VERSION | tr -d "v\n")
@@ -51,19 +81,30 @@ for PLATFORM in "${PLATFORMS[@]}"; do
   echo "Building $OUTPUT_NAME..."
 
   if [ "$GOOS" = "linux" ]; then
-    # Linux 目标在容器内编译（CGO 静态链接）
-    docker run --rm \
-      -v "$ROOT_DIR/server:/src" \
-      -v "go-build-cache:/root/.cache/go-build" \
-      -v "go-mod-cache:/go/pkg/mod" \
-      -w /src \
-      --platform "linux/$GOARCH" \
-      -e "LDFLAGS=$LDFLAGS" \
-      -e "GOARCH=$GOARCH" \
-      -e "APP_NAME=$APP_NAME" \
-      -e "APK_MIRROR=${APK_MIRROR:-}" \
-      golang:1.26-alpine \
-      sh -c 'if [ -n "$APK_MIRROR" ]; then sed -i "s#https://dl-cdn.alpinelinux.org/alpine#$APK_MIRROR#" /etc/apk/repositories; fi; apk add --no-cache gcc musl-dev >/dev/null && CGO_ENABLED=1 go build -ldflags "$LDFLAGS -extldflags -static" -o "$APP_NAME-linux-$GOARCH" .'
+    # 本机 zig cc 交叉编译，**不再用 Docker 编译 Go**（2026-12-06 用户定调）：
+    # Apple Silicon 上 docker --platform linux/amd64 走 QEMU，go build 会随机 SIGSEGV。
+    # Docker 只用于镜像构建（build-docker*）。
+    if [ -z "${ZIG:-}" ]; then
+      for cand in "$ROOT_DIR"/../tmp/tools/zig-*/zig "$HOME/tools/zig/zig" "$(command -v zig 2>/dev/null || true)"; do
+        if [ -x "$cand" ]; then ZIG="$cand"; break; fi
+      done
+    fi
+    if [ -z "${ZIG:-}" ] || [ ! -x "$ZIG" ]; then
+      echo "错误：未找到 zig（brew install zig，或设 ZIG=/path/to/zig）" >&2
+      exit 1
+    fi
+    export GOCACHE="${GOCACHE:-$ROOT_DIR/../tmp/tools/go-build-cache}"
+    export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$ROOT_DIR/../tmp/tools/zig-cache}"
+    export ZIG_LOCAL_CACHE_DIR="${ZIG_LOCAL_CACHE_DIR:-$ROOT_DIR/../tmp/tools/zig-cache-local}"
+    mkdir -p "$GOCACHE" "$ZIG_GLOBAL_CACHE_DIR" "$ZIG_LOCAL_CACHE_DIR"
+    case "$GOARCH" in
+      amd64) ZIG_TARGET="x86_64-linux-musl" ;;
+      arm64) ZIG_TARGET="aarch64-linux-musl" ;;
+      *) echo "错误：不支持的 Linux 架构：$GOARCH" >&2; exit 1 ;;
+    esac
+    ( cd "$ROOT_DIR/server" && \
+      CGO_ENABLED=1 GOOS=linux GOARCH="$GOARCH" CC="$ZIG cc -target $ZIG_TARGET" \
+        go build -ldflags "${LDFLAGS} -extldflags -static" -o "${APP_NAME}-linux-${GOARCH}" . )
     # 容器内产物名是 medcare-linux-<arch>，重命名成发行用的带版本名
     mv "server/$APP_NAME-linux-$GOARCH" "server/$OUTPUT_NAME"
   elif [ "$GOOS" = "windows" ]; then
@@ -87,9 +128,29 @@ for PLATFORM in "${PLATFORMS[@]}"; do
   if [ "$GOOS" = "windows" ]; then
     cp "server/$OUTPUT_NAME.exe" "$BUILD_DIR/$OUTPUT_NAME/$APP_NAME.exe"
     rm "server/$OUTPUT_NAME.exe"
+    # Windows 用户不熟悉命令行：直接双击 medcare.exe 没有交互引导，很容易以为
+    # 「程序没反应」。包内带上 setup/启动/停止三个中文入口脚本与使用说明
+    # （app-setup 规范：启动.bat 首次进 setup，已配置时 start --open）。
+    if [ -d scripts/windows ]; then
+      cp scripts/windows/启动.bat scripts/windows/setup.bat scripts/windows/停止.bat scripts/windows/使用说明.txt "$BUILD_DIR/$OUTPUT_NAME/"
+      # bat 必须 CRLF（仓库里已按 CRLF 存放，这里再兜一次，防止编辑器改成 LF）。
+      python3 - "$BUILD_DIR/$OUTPUT_NAME" <<'PY'
+from pathlib import Path
+import sys
+for name in ['启动.bat', 'setup.bat', '停止.bat']:
+    p = Path(sys.argv[1]) / name
+    data = p.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+    p.write_bytes(data)
+PY
+    fi
   else
     cp "server/$OUTPUT_NAME" "$BUILD_DIR/$OUTPUT_NAME/$APP_NAME"
     rm "server/$OUTPUT_NAME"
+    # macOS / Linux 包带五个守护入口脚本，并保留可执行权限（tar 会打包权限位）。
+    if [ -d scripts/unix ]; then
+      cp scripts/unix/*.sh "$BUILD_DIR/$OUTPUT_NAME/"
+      chmod +x "$BUILD_DIR/$OUTPUT_NAME"/*.sh
+    fi
   fi
 
   cp -r server/static/dist "$BUILD_DIR/$OUTPUT_NAME/www"
@@ -97,7 +158,10 @@ for PLATFORM in "${PLATFORMS[@]}"; do
 
   cd "$ROOT_DIR/$BUILD_DIR"
   if [ "$GOOS" = "windows" ]; then
-    zip -qr "$OUTPUT_NAME.zip" "$OUTPUT_NAME"
+    # 中文文件名（启动.bat / 使用说明.txt）必须带 UTF-8 标志位，否则 Windows
+    # 资源管理器解压出来是乱码；Info-ZIP 的 zip 不置这个标志，改用 mkzip.py。
+    python3 "$ROOT_DIR/scripts/mkzip.py" . "$OUTPUT_NAME"
+    sanitize_zip_metadata "$OUTPUT_NAME.zip"
   else
     COPYFILE_DISABLE=1 tar czf "$OUTPUT_NAME.tar.gz" "$OUTPUT_NAME"
   fi

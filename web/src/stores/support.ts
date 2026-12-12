@@ -75,6 +75,12 @@ export const useSupportStore = defineStore('support', () => {
   function scheduleModal() {
     if (!appVersion.value || permanentSuppressed.value || donateSupported.value) return
     if (autoPromptVersion.value === appVersion.value) return
+    // 用户正在操作别的对话框（剂量更正确认、删除确认、打卡弹层…）时先不抢，
+    // 1.5 秒后再试：赞赏窗盖住业务窗会让点击被遮罩吞掉（2026-12-12 统一口径，同账单 v0.3.3）。
+    if (typeof document !== 'undefined' && document.querySelector('[role=dialog]')) {
+      window.setTimeout(scheduleModal, 1500)
+      return
+    }
     markVersionPrompted()
     show.value = true
   }

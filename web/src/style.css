@@ -130,6 +130,11 @@ input[type='date'], input[type='time'], input[type='datetime-local'] { width: 10
 .badge.self, .badge.warn { background: var(--mc-warning-soft); color: var(--mc-warning); }
 .badge.pending { background: var(--mc-surface-2); color: var(--mc-text-muted); }
 
+/* 剂量更正：这条记录的数量被「剂量更正」就地改写过（规则 5 的唯一例外），跟着剂量显示 11px 小徽标 */
+.badge.corrected { background: var(--mc-accent-soft); color: var(--mc-text-muted); }
+/* 欠账（剂量更正补扣出来的负库存）：与缺货同一套红色，读成「欠 X」而不是裸负号 */
+.debt-qty { color: var(--mc-danger); font-weight: 700; }
+
 /* 库存不足/缺货：红色闪烁；库存充足：绿色。 */
 @keyframes mc-blink { 50% { opacity: .18; } }
 .badge.missed.blink { background: var(--mc-danger); color: #fff; animation: mc-blink 1.1s steps(1, end) infinite; }

@@ -60,6 +60,7 @@
               <div class="event-title-row"><span class="event-title">{{ ev.medicine_name || '药品已删除' }}</span><span v-if="ev.medicine_missing" class="badge missed">药品已删除</span><span class="badge type-badge" :class="evCat(ev)">{{ categoryLabel(evCat(ev)) }}</span><span class="badge missed">{{ overdueLabel(ev) }}</span></div>
               <div class="event-dose-row">
                 <span class="event-dose">{{ ev.dose_amount }} {{ ev.dose_unit }}</span>
+                <span v-if="isDoseCorrected(ev)" class="badge corrected">已更正</span>
                 <span class="event-time">{{ ev.local_time }}</span>
                 <span v-if="stockText(ev)" class="event-stock" :class="{ empty: Number(ev.stock_quantity || 0) <= 0 }">{{ stockText(ev) }}</span>
                 <button v-if="canStockIn && !ev.medicine_missing && ev.medicine_id" type="button" class="btn btn-ghost btn-xs event-stock-btn" @click.stop="openStockIn(ev)"><AppIcon name="download" :size="13" />入库</button>
@@ -118,6 +119,7 @@
               </div>
               <div class="event-dose-row">
                 <span class="event-dose">{{ ev.dose_amount }} {{ ev.dose_unit }}</span>
+                <span v-if="isDoseCorrected(ev)" class="badge corrected">已更正</span>
                 <span class="event-time">{{ ev.local_time }}</span>
                 <span v-if="stockText(ev)" class="event-stock" :class="{ empty: Number(ev.stock_quantity || 0) <= 0 }">{{ stockText(ev) }}</span>
                 <button v-if="canStockIn && !ev.medicine_missing && ev.medicine_id" type="button" class="btn btn-ghost btn-xs event-stock-btn" @click.stop="openStockIn(ev)"><AppIcon name="download" :size="13" />入库</button>
@@ -165,7 +167,7 @@
         <div class="section-head"><h2>库存提醒</h2><router-link to="/medicines" class="small" style="color:var(--mc-primary-strong);font-weight:700">去补货</router-link></div>
         <div class="list">
           <div v-for="(m, i) in alerts.slice(0, 3)" :key="m.id" class="card alert-row">
-            <span class="row-index">{{ i + 1 }}</span><span class="badge warn">库存 {{ m.stock_quantity }} {{ m.unit }}</span>
+            <span class="row-index">{{ i + 1 }}</span><span class="badge" :class="Number(m.stock_quantity) < 0 ? 'missed' : 'warn'">库存 {{ formatStockWithDebt(m.stock_quantity, m.unit) }}</span>
             <div style="flex:1;min-width:0"><div style="font-weight:700">{{ m.name }}</div><div class="tiny muted">{{ m.nearest_expiry ? '最近有效期 ' + m.nearest_expiry : '未设置有效期' }}</div></div>
             <AppIcon name="chevron" :size="16" />
           </div>
@@ -226,7 +228,7 @@
           <div class="sheet-grab" />
           <div class="sheet-head"><div><div class="eyebrow">{{ actionEvent.local_time }}</div><h2>{{ actionEvent.medicine_name }}</h2></div><button class="icon-btn" aria-label="关闭" @click="actionEvent = null"><AppIcon name="close" /></button></div>
           <div class="sheet-body">
-            <div class="event-meta" style="margin-bottom:14px"><span>{{ actionEvent.dose_amount }} {{ actionEvent.dose_unit }}</span><span v-if="actionEvent.location_name">{{ actionEvent.location_name }}</span><span v-if="actionEvent.executor_name">{{ executorLabel(actionEvent.executor_type) }} {{ actionEvent.executor_name }}</span><span v-if="actionEvent.type === 'infusion' && infusionText(actionEvent)">{{ infusionText(actionEvent) }}</span><span v-if="actionEvent.type === 'infusion' && actualRange(actionEvent)">{{ actualRange(actionEvent) }}</span><span v-if="actionEvent.plan_title">{{ actionEvent.plan_title }}</span></div>
+            <div class="event-meta" style="margin-bottom:14px"><span>{{ actionEvent.dose_amount }} {{ actionEvent.dose_unit }}</span><span v-if="isDoseCorrected(actionEvent)" class="badge corrected">已更正</span><span v-if="actionEvent.location_name">{{ actionEvent.location_name }}</span><span v-if="actionEvent.executor_name">{{ executorLabel(actionEvent.executor_type) }} {{ actionEvent.executor_name }}</span><span v-if="actionEvent.type === 'infusion' && infusionText(actionEvent)">{{ infusionText(actionEvent) }}</span><span v-if="actionEvent.type === 'infusion' && actualRange(actionEvent)">{{ actualRange(actionEvent) }}</span><span v-if="actionEvent.plan_title">{{ actionEvent.plan_title }}</span></div>
             <div class="list">
               <button v-if="canRecord && actionEvent.type === 'infusion' && actionEvent.status === 'pending' && !actionEvent.actual_start_at" class="btn btn-outline btn-block" @click="startInfusion(actionEvent)">开始输液（记录开始时间）</button>
               <button v-if="canRecord && (actionEvent.status === 'pending' || actionEvent.status === 'missed')" class="btn btn-primary btn-block" @click="complete(actionEvent)">标记完成</button>
@@ -262,6 +264,17 @@
           </form>
         </section>
       </div>
+      <!-- 剂量更正历史出库：改了「从今往后」的剂量数量时弹同一个组件（REQ-MEDCARE-20261212-001）--> 
+      <DoseCorrectionDialog
+        :open="doseFixOpen"
+        :preview="doseFixPreview"
+        :loading="doseFixLoading"
+        :saving="adjusting"
+        @close="doseFix.onClose"
+        @scope-change="doseFix.onScopeChange"
+        @keep-future="doseFix.onKeepFuture"
+        @correct="doseFix.onCorrect"
+      />
     </Teleport>
   </div>
 </template>
@@ -271,7 +284,9 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import DateField from '../components/DateField.vue'
-import { eventApi, medicineApi, planApi, type Dashboard, type DoseEvent, type Medicine } from '../api/medcare'
+import DoseCorrectionDialog from '../components/DoseCorrectionDialog.vue'
+import { eventApi, medicineApi, planApi, type Dashboard, type DoseEvent, type DoseFixRecord, type Medicine } from '../api/medcare'
+import { DOSE_FIX_PREVIEW_FAILED_TOAST, DOSE_FIX_REASON_TEXT, doseFixDoneToast, formatStockWithDebt, isDoseCorrected, useDoseFixFlow } from '../utils/doseFix'
 import { useBookStore } from '../stores/book'
 import { addDays, formatDateTime, localDate, weekdayLong, weekdayShort } from '../utils/date'
 import { useUIStore } from '../stores/ui'
@@ -298,6 +313,17 @@ const noRecordHint = '管理员没有勾「用药记录 · 点完成」，可在
 const adjusting = ref(false)
 const today = localDate()
 const adjustForm = reactive({ type: 'doctor', scope: 'event', doseAmount: 1, doseUnit: '片', times: '08:00', endDate: '', note: '', doctor: '', hospital: '' })
+// 「调整 → 从今往后」改了剂量时，历史出库要不要一起更正由同一个弹窗决定（REQ-MEDCARE-20261212-001）。
+// 口径与计划编辑页完全一致：记住旧的数量 + 单位 + 药品，三种变化都先 preview，
+// 后端分别回 unit_changed / medicine_changed / dose_unchanged，前端只在 prompt_required 时弹窗。
+const adjustOrigDose = { amount: 0, unit: '', medicineId: 0 }
+const doseFix = useDoseFixFlow({
+  bookId: () => book.currentId,
+  planId: () => Number(adjustEvent.value?.plan_id || 0),
+  dose: () => ({ amount: Number(adjustForm.doseAmount), unit: String(adjustForm.doseUnit || ''), medicineId: Number(adjustPlan.value?.medicine_id || 0) }),
+  toast: (message, type, durationMs) => ui.showToast(message, type, durationMs),
+})
+const { open: doseFixOpen, preview: doseFixPreview, loading: doseFixLoading } = doseFix
 let loadingSeq = 0
 // 今日用药状态：未到时 / 进行中 / 超时 / 已完成 / 已跳过 / 漏服。
 const GRACE_MS = 15 * 60 * 1000
@@ -532,7 +558,10 @@ function formatStock(value?: number): string {
 }
 function stockText(ev: DoseEvent): string {
   if (ev.medicine_missing || !ev.stock_unit) return ''
-  return '库存 ' + formatStock(ev.stock_quantity) + ' ' + ev.stock_unit
+  // 欠药（剂量更正允许把库存扣成负数）读成「库存欠 X」，不写裸负号
+  const n = Number(ev.stock_quantity || 0)
+  if (n < 0) return '库存' + formatStockWithDebt(n, ev.stock_unit)
+  return '库存 ' + formatStock(n) + ' ' + ev.stock_unit
 }
 function openStockIn(ev: DoseEvent) {
   if (!ev.medicine_id || ev.medicine_missing) return
@@ -679,6 +708,10 @@ async function openAdjust(ev: DoseEvent) {
     adjustForm.doseUnit = adjustPlan.value?.dose_unit || ev.dose_unit
     adjustForm.times = (adjustPlan.value?.frequency?.times || [ev.local_time]).join(', ')
     adjustForm.endDate = adjustPlan.value?.end_date || ''
+    // 旧剂量以计划为准：判断这次算不算「改了数量 / 单位 / 药品」
+    adjustOrigDose.amount = Number(adjustPlan.value?.dose_amount || 0)
+    adjustOrigDose.unit = String(adjustPlan.value?.dose_unit || '')
+    adjustOrigDose.medicineId = Number(adjustPlan.value?.medicine_id || 0)
   } catch (e) { reportError(e, '读取计划详情失败') }
 }
 async function submitAdjust() {
@@ -701,22 +734,44 @@ async function submitAdjust() {
   if (adjustForm.scope === 'from_now' && (!changes.dose_amount || !changes.dose_unit || !changes.frequency.times.length)) {
     ui.showToast('请填写剂量和至少一个时间', 'error'); return
   }
+  // 从今往后改了剂量（数量 / 单位 / 药品）→ 先按事件所属计划预览历史影响，再决定怎么提交
+  let doseCorrection: Record<string, any> | null = null
+  let doseReason = ''
+  const doseChanged = Number(adjustForm.doseAmount) !== Number(adjustOrigDose.amount) || String(adjustForm.doseUnit || '') !== String(adjustOrigDose.unit || '')
+  // 调整弹层不能换药；只有真的读到过旧药品时才比较（旧值 0 说明计划详情没取到，别误判成换药）
+  const medicineChanged = Number(adjustOrigDose.medicineId) > 0 && Number(adjustPlan.value?.medicine_id || 0) !== Number(adjustOrigDose.medicineId)
+  if (adjustForm.scope === 'from_now' && (doseChanged || medicineChanged)) {
+    const ask = await doseFix.ask()
+    // 关窗＝取消这次调整：不发 adjust，保留调整弹层与已填内容
+    if (ask.decision === 'abort') return
+    doseCorrection = ask.payload
+    doseReason = ask.reason
+  }
   adjusting.value = true
   try {
-    await eventApi.adjust(book.currentId, adjustEvent.value.id, {
+    const res = await eventApi.adjust(book.currentId, adjustEvent.value.id, {
       version: adjustEvent.value.version,
       adjustment_type: adjustForm.type,
       scope: adjustForm.scope,
       changes,
+      ...(doseCorrection ? { dose_correction: doseCorrection } : {}),
       note: adjustForm.note,
       doctor_name: adjustForm.doctor,
       hospital: adjustForm.hospital,
     })
-    ui.showToast('调整已记录')
+    const fix = (res.data?.data?.dose_fix || null) as DoseFixRecord | null
+    const warn = String(res.data?.data?.dose_fix_warning || '')
+    // 提示优先级：真更正了 > 服务端拒绝原因 > 后端不弹窗的原因 > 普通调整
+    const reasonText = DOSE_FIX_REASON_TEXT[doseReason] || ''
+    if (fix) ui.showToast(doseFixDoneToast(fix, '调整已记录'), 'info', 6000)
+    else if (warn) ui.showToast(warn, 'info', 6000)
+    else if (doseReason === 'preview_failed') ui.showToast('调整已记录；' + DOSE_FIX_PREVIEW_FAILED_TOAST, 'info', 6000)
+    else if (reasonText) ui.showToast('调整已记录；' + reasonText, 'info', 6000)
+    else ui.showToast('调整已记录')
     adjustEvent.value = null
     await load()
   } catch (e: any) { ui.showToast(e?.response?.data?.message || '调整失败', 'error') }
-  finally { adjusting.value = false }
+  finally { doseFix.close(); adjusting.value = false }
 }
 async function copy(text: string) { try { await navigator.clipboard.writeText(text); ui.showToast('已复制') } catch { ui.showToast('复制失败', 'error') } }
 onMounted(() => {

@@ -40,6 +40,8 @@ import { computed, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
 import type { Medicine } from '../api/medcare'
 
+import { qtyText } from '../utils/stock'
+
 const props = defineProps<{
   modelValue: string | number | null | undefined
   medicines: Medicine[]
@@ -65,7 +67,7 @@ const categoryChips = [
 
 function labelOf(m: Medicine) {
   const spec = m.spec || m.unit || ''
-  const stock = props.showStock ? '（' + m.stock_quantity + ' ' + m.unit + '）' : ''
+  const stock = props.showStock ? '（' + qtyText(m.stock_quantity, m.unit) + '）' : ''
   return m.name + (spec ? ' · ' + spec : '') + stock
 }
 const options = computed(() => props.medicines.map((m) => ({ value: m.id, label: labelOf(m), category: m.category || 'other' })))
