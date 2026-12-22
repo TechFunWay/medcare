@@ -1,7 +1,7 @@
 <template>
   <div class="page narrow">
     <div class="page-head">
-      <div style="display:flex;gap:8px;align-items:center"><button class="icon-btn" aria-label="返回" @click="router.back()"><AppIcon name="arrowLeft" /></button><div><div class="eyebrow">药品</div><h1>{{ medicine?.name || '药品' }}</h1></div></div>
+      <div style="display:flex;gap:8px;align-items:center"><button class="icon-btn" aria-label="返回" @click="router.back()"><AppIcon name="arrowLeft" /></button><div><div class="eyebrow">药品</div><h1>{{ medicine?.name || '药品' }}<span v-if="medicine?.disabled" class="badge pending" style="margin-left:8px;vertical-align:middle">已停用</span></h1></div></div>
       <button v-if="book.canMedicineEdit || book.canMedicineDelete" class="icon-btn" aria-label="更多" @click="menu = !menu"><AppIcon name="edit" /></button>
     </div>
     <div v-if="loading" class="card muted">加载中…</div>
@@ -41,10 +41,14 @@
           <div class="field"><label>备注</label><textarea v-model="infoForm.notes" class="textarea" /></div>
           <p class="tiny muted editor-line">新增：{{ medicine.created_by_name || '—' }} · {{ formatDate(medicine.created_at || '') }}<template v-if="medicine.updated_by_name"> ｜ 最后更新：{{ medicine.updated_by_name }} · {{ formatDate(medicine.updated_at || '') }}</template></p>
           <button v-if="book.canMedicineEdit" class="btn btn-primary btn-block" :disabled="saving">{{ saving ? '保存中…' : '保存基本信息' }}</button>
+          <div v-if="book.canMedicineEdit" style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;padding-top:10px;border-top:1px solid var(--mc-border)">
+            <div><b>药品状态：</b>{{ medicine.disabled ? '已停用' : '使用中' }}<div class="tiny muted">停用后不提示库存，也不提示用药计划。</div></div>
+            <button type="button" class="btn btn-outline btn-sm" @click="toggleDisabled">{{ medicine.disabled ? '启用药品' : '停用药品' }}</button>
+          </div>
           <p v-else class="tiny muted">当前身份只能查看药品信息。</p>
         </form>
         <MedicinePlans v-if="book.canPlanView" :medicine-id="medicine.id" />
-        <MedicinePhotos v-if="book.canImageView" :book-id="book.currentId || 0" :medicine-id="medicine.id" :cover-image-id="medicine.cover_image_id || 0" @update:cover="onCoverChange" />
+        <MedicinePhotos v-if="book.canImageView" :book-id="book.currentId || 0" :medicine-id="medicine.id" :medicine-name="medicine.name" :cover-image-id="medicine.cover_image_id || 0" @update:cover="onCoverChange" />
       </template>
 
       <!-- 库存 -->
@@ -219,7 +223,9 @@ const loading = ref(true)
 const saving = ref(false)
 const loadingMoves = ref(false)
 const menu = ref(false)
-const tab = ref<'info' | 'stock' | 'moves'>('info')
+// 列表页可以带 ?tab=stock / ?tab=moves 直达对应页签（库存列表点药名就落在库存页）。
+const initialTab = String(route.query.tab || '')
+const tab = ref<'info' | 'stock' | 'moves'>(initialTab === 'stock' || initialTab === 'moves' ? initialTab : 'info')
 const moveType = ref('')
 const movePage = ref(1)
 const hasMore = ref(false)
@@ -285,6 +291,8 @@ async function load() {
         expiry_warn_days: medicine.value.expiry_warn_days,
       })
     }
+    // 深链进来的流水页签要把数据一并取回来，否则切过去是一片空白。
+    if (tab.value === 'moves') await loadMoves(true)
   } catch (e: any) { ui.showToast(e?.response?.data?.message || '读取药品失败', 'error') }
   finally { loading.value = false }
 }
@@ -305,6 +313,17 @@ async function loadMoves(reset = true) {
 function openMoves() { tab.value = 'moves'; loadMoves(true) }
 function setMoveType(v: string) { moveType.value = v; loadMoves(true) }
 function openStockIn() { Object.assign(stockInForm, emptyStockInDraft()); showStockIn.value = true }
+async function toggleDisabled() {
+  if (!medicine.value || !book.currentId) return
+  const next = !medicine.value.disabled
+  saving.value = true
+  try {
+    const res = await medicineApi.setDisabled(book.currentId, medicine.value.id, next)
+    if (res.data?.data) medicine.value = res.data.data as Medicine
+    ui.showToast(next ? '已停用该药品' : '已启用该药品')
+  } catch (e: any) { ui.showToast(e?.response?.data?.message || '操作失败', 'error') }
+  finally { saving.value = false }
+}
 async function saveInfo() {
   if (!medicine.value) return
   if (!infoForm.name.trim()) { ui.showToast('药品名称不能为空', 'error'); return }

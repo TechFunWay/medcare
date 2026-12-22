@@ -69,7 +69,7 @@
     <div v-else class="list">
       <article v-for="(m, i) in filtered" :key="m.id" class="card stock-row">
         <div class="stock-body" @click="openDetail(m)">
-          <div class="stock-title"><span class="row-index">{{ i + 1 }}</span><b>{{ m.name }}</b><span class="badge" :class="badgeClass(m)">{{ statusLabel(m) }}</span></div>
+          <div class="stock-title"><span class="row-index">{{ i + 1 }}</span><MedicineNameLink :medicine-id="m.id" :label="m.name" tab="stock" /><span class="badge" :class="badgeClass(m)">{{ statusLabel(m) }}</span></div>
           <div class="tiny muted stock-meta">
             <span>{{ m.spec || '未填规格' }}</span><span class="dot">·</span>
             <span class="stock-qty" :class="m.stock_quantity <= 0 ? 'low' : ''">{{ qtyText(m.stock_quantity, m.unit) }}</span>
@@ -189,6 +189,7 @@ import FilterPanel from '../components/FilterPanel.vue'
 import MedicineScanSheet from '../components/MedicineScanSheet.vue'
 import SheetSelect from '../components/SheetSelect.vue'
 import MedicinePicker from '../components/MedicinePicker.vue'
+import MedicineNameLink from '../components/MedicineNameLink.vue'
 import DateField from '../components/DateField.vue'
 import { medicineApi, stockApi, type Medicine, type StockMovementItem } from '../api/medcare'
 import { STOCK_CHANNEL_OPTIONS, channelLabel, entrySourceLabel, movementBadge, movementTypeLabel, qtyText, remainderText, emptyStockInDraft, stockInQuantity, emptyStockOutDraft, emptyStocktakeDraft, type StockInDraft, type StockOutDraft, type StocktakeDraft } from '../utils/stock'
@@ -273,6 +274,8 @@ const filtered = computed(() => {
   })
 })
 function statusLabel(m: Medicine) {
+  // 停用的药品不再提示库存状态（缺货/低库存/临期/过期），列表只显示已停用。
+  if (m.disabled) return '已停用'
   if (Number(m.stock_quantity) <= 0) return '缺货'
   if (m.stock_status === 'expired') return '已过期'
   if (m.stock_status === 'expiring') return '临期'
@@ -281,6 +284,7 @@ function statusLabel(m: Medicine) {
 }
 function badgeClass(m: Medicine) {
   const s = statusLabel(m)
+  if (s === '已停用') return 'pending'
   return s === '缺货' || s === '已过期' ? 'missed' : s === '低库存' || s === '临期' ? 'warn' : 'done'
 }
 

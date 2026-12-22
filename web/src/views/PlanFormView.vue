@@ -166,6 +166,24 @@
         </section>
       </div>
     </Teleport>
+    <!-- 历史计划补出库：保存后发现「已到点但没有出库记录」的提醒弹窗 -->
+    <Teleport to="body">
+      <div v-if="stockBackfill" class="sheet-backdrop" @click.self="skipStockBackfill">
+        <section class="sheet" role="dialog" aria-modal="true">
+          <div class="sheet-grab" />
+          <div class="sheet-head"><div><div class="eyebrow">历史计划</div><h2>补出库记录？</h2></div><button type="button" class="icon-btn" aria-label="关闭" @click="skipStockBackfill"><AppIcon name="close" :size="18" /></button></div>
+          <div class="sheet-body">
+            <p class="small" style="line-height:1.7">发现 <b>{{ stockBackfill.count }}</b> 条历史用药没有对应的出库记录，是否补出库记录？</p>
+            <p class="tiny muted" style="line-height:1.7">会把这些历史用药标记为已完成，并按先进先出扣减库存。不补则只保存计划，库存不变。</p>
+            <p v-if="stockBackfill.items?.length" class="tiny muted" style="line-height:1.7">{{ stockBackfillPreviewText }}</p>
+          </div>
+          <div class="sheet-foot">
+            <button type="button" class="btn btn-outline btn-block" :disabled="stockBackfillSaving" @click="skipStockBackfill">暂不补</button>
+            <button type="button" class="btn btn-primary btn-block" :disabled="stockBackfillSaving" @click="confirmStockBackfill">{{ stockBackfillSaving ? '补出库中…' : '补出库记录' }}</button>
+          </div>
+        </section>
+      </div>
+    </Teleport>
     <!-- 剂量更正弹窗：自带 Teleport，父组件只管取 preview 与决定要不要写库 -->
     <DoseCorrectionDialog
       :open="doseFixOpen"
@@ -193,6 +211,7 @@ import TimeField from '../components/TimeField.vue'
 import TimesField from '../components/TimesField.vue'
 import { locationApi, medicineApi, planApi, type Location, type Medicine, type Plan } from '../api/medcare'
 import { doseFixApi, type DoseFixRecord } from '../api/medcare'
+import type { PlanStockBackfillPreview } from '../api/medcare'
 import { useBookStore } from '../stores/book'
 import { useUIStore } from '../stores/ui'
 import { addDays, beijingParts, beijingToISO, formatDateTime, localDate } from '../utils/date'
@@ -226,6 +245,15 @@ const medicines = ref<Medicine[]>([])
 const locations = ref<Location[]>([])
 const loading = ref(true)
 const saving = ref(false)
+// 历史计划补出库：保存响应里 stock_backfill.count>0 时弹窗询问（服务端算的数）。
+const stockBackfill = ref<PlanStockBackfillPreview | null>(null)
+const stockBackfillSaving = ref(false)
+const stockBackfillPreviewText = computed(() => {
+  const s = stockBackfill.value
+  if (!s?.items?.length) return ''
+  const head = s.items.slice(0, 5).map((x) => x.local_date + ' ' + x.local_time + ' · ' + x.dose_amount + ' ' + x.dose_unit).join('；')
+  return s.count > s.items.length ? head + ' 等共 ' + s.count + ' 条' : head
+})
 const plan = ref<Plan | null>(null)
 const showTransfer = ref(false)
 const transferTarget = ref(0)
@@ -297,6 +325,15 @@ const form = reactive<any>({
   start_date: localDate(), end_date: '', timezone: 'Asia/Shanghai', doctor: '', hospital: '', executor_type: 'self', executor_name: '', drip_rate: 0, duration_minutes: 0, notes: '',
   notifications_enabled: true, version: 0,
 })
+// 从药品基础信息页的「用药计划」入口进来时带 from=medicine：保存后回该药品详情页重新加载计划，
+// 不再跳到计划菜单（/plans）。其它入口（计划菜单、今日页）保持原行为。
+function afterSavePath(): string {
+  if (route.query.from === 'medicine') {
+    const mid = Number(route.query.medicine_id || form.medicine_id || plan.value?.medicine_id || 0)
+    if (mid > 0) return '/medicines/' + mid
+  }
+  return '/plans'
+}
 function toggleWeekday(d: number) {
   const list = form.frequency.weekdays || []
   form.frequency.weekdays = list.includes(d) ? list.filter((x: number) => x !== d) : [...list, d].sort((a: number, b: number) => a - b)
@@ -497,6 +534,29 @@ async function askDoseFix(): Promise<{ decision: DoseFixDecision; payload: DoseC
   return doseFix.ask()
 }
 
+function openStockBackfill(preview: any): boolean {
+  const count = Number(preview?.count || 0)
+  if (!(count > 0)) return false
+  stockBackfill.value = preview as PlanStockBackfillPreview
+  return true
+}
+async function confirmStockBackfill() {
+  const s = stockBackfill.value
+  if (!s || !book.currentId) return
+  stockBackfillSaving.value = true
+  try {
+    const res = await planApi.backfillStock(book.currentId, s.plan_id)
+    const d = res.data?.data || {}
+    const failed = Number(d.failed || 0)
+    if (failed) ui.showToast('已补出库 ' + (d.completed || 0) + ' 条，' + failed + ' 条没补上：' + (d.failures?.[0]?.message || '库存不足'), 'error', 6000)
+    else ui.showToast('已补出库 ' + (d.completed || 0) + ' 条', 'info', 6000)
+    stockBackfill.value = null
+    router.replace(afterSavePath())
+  } catch (e: any) { ui.showToast(e?.response?.data?.message || '补出库失败', 'error') }
+  finally { stockBackfillSaving.value = false }
+}
+function skipStockBackfill() { if (stockBackfillSaving.value) return; stockBackfill.value = null; router.replace(afterSavePath()) }
+
 async function save() {
   if (!book.currentId || !form.medicine_id) { ui.showToast('请选择药品', 'error'); return }
   if (form.dose_amount <= 0) { ui.showToast('剂量必须大于 0', 'error'); return }
@@ -524,7 +584,8 @@ async function save() {
       skippedTimes = res.data?.data?.skipped_today_times || []
       if (skippedTimes.length) ui.showToast('计划已保存。今天的 ' + skippedTimes.join('、') + ' 已过，将从明天开始提醒', 'info', 6000)
       else ui.showToast('计划已保存')
-      router.push('/plans')
+      if (openStockBackfill(res.data?.data?.stock_backfill)) return
+      router.replace(afterSavePath())
       return
     }
     // 改剂量先问一次历史出库要不要一起更正：关窗＝中止保存（不发 PUT、不跳路由）
@@ -544,7 +605,8 @@ async function save() {
     else if (ask.decision === 'unit_changed') ui.showToast(DOSE_FIX_UNIT_CHANGED_TOAST, 'info', 6000)
     else if (reasonText) ui.showToast('计划已保存；' + reasonText, 'info', 6000)
     else ui.showToast('计划已保存')
-    router.push('/plans')
+    if (openStockBackfill(res.data?.data?.stock_backfill)) return
+    router.replace(afterSavePath())
   } catch (e: any) {
     ui.showToast(e?.response?.data?.message || '保存失败', 'error')
   } finally {

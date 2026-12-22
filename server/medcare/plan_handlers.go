@@ -847,7 +847,7 @@ func handleCreatePlan(db *gorm.DB) gin.HandlerFunc {
                 }
             }
         }
-        response.Success(c, gin.H{"plan": dto, "created_events": created, "skipped_today_times": skippedToday})
+        response.Success(c, gin.H{"plan": dto, "created_events": created, "skipped_today_times": skippedToday, "stock_backfill": buildPlanStockBackfillPreview(db, plan)})
     }
 }
 
@@ -898,6 +898,23 @@ func deleteStalePendingEvents(tx *gorm.DB, plan Plan) error {
     return nil
 }
 
+// deletePendingEventsFrom 清掉 from（含）之后的未完成事件（用于改计划时重铺今天及未来）。
+// from 之前仍为 pending 的历史事件不删：它们是「补建过去的计划」产生的候选，
+// 留给保存计划后的「补出库记录」提示，否则改计划会把这几天没有出库记录的历史忘掉（v0.7.0 复审中风险）。
+func deletePendingEventsFrom(tx *gorm.DB, planID uint, from time.Time) error {
+	var events []DoseEvent
+	if err := tx.Where("plan_id = ? AND status = ? AND scheduled_at >= ?", planID, EventPending, from).Find(&events).Error; err != nil {
+		return err
+	}
+	for _, ev := range events {
+		cancelEventJobs(tx, ev.ID)
+		if err := tx.Delete(&DoseEvent{}, ev.ID).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func deleteFuturePendingEvents(tx *gorm.DB, planID uint, after time.Time) error {
     var events []DoseEvent
     tx.Where("plan_id = ? AND status = ? AND scheduled_at > ?", planID, EventPending, after).Find(&events)
@@ -944,13 +961,13 @@ func handleUpdatePlan(db *gorm.DB) gin.HandlerFunc {
             if err := tx.Save(&plan).Error; err != nil {
                 return err
             }
-            // 先清掉所有未完成事件（历史已打卡的保留），再按新计划从「今天」往后重铺。
-            // 不从开始日期回补：改计划不该在过去的日期上凭空造出一批没吃过的待用药，
-            // 那会让历史页面显示一堆本不存在的「超时」。
-            if err := deleteStalePendingEvents(tx, plan); err != nil {
+            // 清掉今天及以后所有未完成事件，再按新计划从「今天」往后重铺（今天已过的时间点也会重铺，作为补出库候选）。
+            // 今天之前的 pending 保留：它们是历史计划里还没出库的候选，要在保存响应里提示补出库（v0.7.0）。
+            todayStart := startOfToday(plan.Timezone)
+            if err := deletePendingEventsFrom(tx, plan.ID, todayStart); err != nil {
                 return err
             }
-            n, err := generateForPlanRangeFrom(tx, plan, startOfToday(plan.Timezone))
+            n, err := generateForPlanRangeFrom(tx, plan, todayStart)
             created = n
             if err == nil && plan.Status == PlanCompleted && created > 0 {
                 // 已完成的计划被改了疗程、重新排出了新的待用药：回拨为「进行中」，
@@ -987,7 +1004,7 @@ func handleUpdatePlan(db *gorm.DB) gin.HandlerFunc {
             // 更正动了历史与库存，其它端要重拉今日、药品与流水。
             publishEventChanged(plan.BookID, "plan", "dose_fix", plan.ID, "")
         }
-        response.Success(c, gin.H{"plan": planToDTO(db, plan), "created_events": created, "dose_fix": appliedFix, "dose_fix_warning": doseFix.Warn})
+        response.Success(c, gin.H{"plan": planToDTO(db, plan), "created_events": created, "dose_fix": appliedFix, "dose_fix_warning": doseFix.Warn, "stock_backfill": buildPlanStockBackfillPreview(db, plan)})
     }
 }
 

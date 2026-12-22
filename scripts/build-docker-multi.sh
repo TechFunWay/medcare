@@ -40,5 +40,16 @@ docker buildx build \
   --output "type=oci,dest=$OUTPUT_FILE" \
   .
 
+# Docker Desktop 的「添加镜像 / 导入文件」按 docker save 归档格式校验，只认带
+# manifest.json 的包；buildx 的 --output type=oci 只有 index.json，UI 会报「导入文件无效」。
+# buildx 的 docker exporter 不支持多平台，所以把刚导出的 OCI 归档 load 回本机，再用
+# docker save --platform 导出：同时保留 OCI index 和 manifest.json，docker load 与
+# Docker Desktop 的导入入口都能用。
+echo "Converting OCI archive to Docker Desktop-compatible docker save archive..."
+docker load -i "$OUTPUT_FILE" > /dev/null
+docker save --platform linux/amd64,linux/arm64 -o "$OUTPUT_FILE.docker-save" \
+  "$IMAGE:v$VERSION" "$IMAGE:latest"
+mv "$OUTPUT_FILE.docker-save" "$OUTPUT_FILE"
+
 echo "Multi-platform OCI image archive completed: $OUTPUT_FILE"
 echo "Load it on a target with: docker load -i $OUTPUT_FILE"

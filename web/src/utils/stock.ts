@@ -1,4 +1,5 @@
 // 出入库相关的公共文案与颜色，详情页、全局明细页、识别导入共用。
+import { localDate } from './date'
 export const STOCK_CHANNEL_OPTIONS = [
   { value: 'pharmacy', label: '药店购买' },
   { value: 'hospital', label: '医院开具' },
@@ -86,8 +87,13 @@ export interface StockInDraft {
   note: string
 }
 
+/** 批号默认值：当前北京时间日期，格式 YYYYMMDD（例如 20261219）。 */
+export function defaultBatchNo(d: Date = new Date()): string {
+  return localDate(d).replace(/-/g, '')
+}
+
 export function emptyStockInDraft(): StockInDraft {
-  return { channel: 'pharmacy', packages: 0, units_per_package: 0, quantity: 0, batch_no: '', expiry_date: '', supplier: '', note: '' }
+  return { channel: 'pharmacy', packages: 0, units_per_package: 0, quantity: 0, batch_no: defaultBatchNo(), expiry_date: '', supplier: '', note: '' }
 }
 
 // 实际入库数量：优先直接填写的数量，否则用「包装数 × 每包装含量」。

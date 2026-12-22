@@ -66,6 +66,7 @@ export interface Medicine {
   supply_days?: number
   low_stock_threshold: number
   low_stock_notify_enabled?: boolean
+  disabled?: boolean
   expiry_warn_days: number
   unit_price?: number
   stock_status: string
@@ -285,6 +286,7 @@ export const medicineApi = {
   setCover: (bookId: number, id: number, imageId: number) => request.put(`/api/medcare/books/${bookId}/medicines/${id}/cover`, { image_id: imageId }),
   relations: (bookId: number, id: number) => request.get(`/api/medcare/books/${bookId}/medicines/${id}/relations`),
   convertUnit: (bookId: number, id: number, data: { unit: string; factor: number }) => request.put(`/api/medcare/books/${bookId}/medicines/${id}/unit`, data),
+  setDisabled: (bookId: number, id: number, disabled: boolean) => request.post(`/api/medcare/books/${bookId}/medicines/${id}/${disabled ? 'disable' : 'enable'}`),
   stockAdjust: (bookId: number, id: number, data: any) => request.post(`/api/medcare/books/${bookId}/medicines/${id}/stock-adjust`, data),
   stocktake: (bookId: number, id: number, data: any) => request.post(`/api/medcare/books/${bookId}/medicines/${id}/stocktake`, data),
   movements: (bookId: number, id: number, params: any = {}) => request.get(`/api/medcare/books/${bookId}/medicines/${id}/stock-movements`, { params }),
@@ -361,6 +363,23 @@ export const planApi = {
   end: (bookId: number, id: number) => request.post(`/api/medcare/books/${bookId}/plans/${id}/end`),
   transfer: (bookId: number, id: number, data: any) => request.post(`/api/medcare/books/${bookId}/plans/${id}/transfer`, data),
   preview: (bookId: number, id: number, days = 7) => request.get(`/api/medcare/books/${bookId}/plans/${id}/preview`, { params: { days } }),
+  backfillStockPreview: (bookId: number, id: number) => request.get(`/api/medcare/books/${bookId}/plans/${id}/backfill-stock/preview`),
+  backfillStock: (bookId: number, id: number, data: any = {}) => request.post(`/api/medcare/books/${bookId}/plans/${id}/backfill-stock`, data),
+}
+
+export interface PlanStockBackfillItem {
+  event_id: number
+  local_date: string
+  local_time: string
+  dose_amount: number
+  dose_unit: string
+}
+
+export interface PlanStockBackfillPreview {
+  plan_id: number
+  count: number
+  total_dose: number
+  items: PlanStockBackfillItem[]
 }
 
 // ---------- 剂量更正历史出库（REQ-MEDCARE-20261212-001）----------

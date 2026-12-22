@@ -83,7 +83,7 @@
             <span class="row-index">{{ i + 1 }}</span>
             <div class="event-time"><b>{{ ev.local_time }}</b><span>{{ eventStatus(ev.status) }}</span></div>
             <div class="event-main">
-              <div class="event-title"><b>{{ ev.medicine_name || '药品已删除' }}</b><span v-if="ev.medicine_missing" class="badge missed">药品已删除</span><span class="badge" :class="eventBadge(ev.status)">{{ eventStatus(ev.status) }}</span></div>
+              <div class="event-title"><MedicineNameLink :medicine-id="ev.medicine_id" :missing="!!ev.medicine_missing" :label="ev.medicine_name || '药品已删除'" /><span v-if="ev.medicine_missing" class="badge missed">药品已删除</span><span class="badge" :class="eventBadge(ev.status)">{{ eventStatus(ev.status) }}</span></div>
               <div class="tiny muted">{{ ev.plan_title || '用药计划' }} · {{ ev.dose_amount }} {{ ev.dose_unit }}<span v-if="isDoseCorrected(ev)" class="badge corrected">已更正</span><span v-if="ev.location_name"> · {{ ev.location_name }}</span></div>
               <div v-if="ev.executor_name" class="tiny muted">{{ ev.executor_name }}</div>
               <div v-if="ev.medicine_missing" class="tiny" style="color:var(--mc-danger)">关联药品已被删除，点进计划改成现有药品，否则会提示库存不足</div>
@@ -157,7 +157,7 @@
         <section v-for="group in medicineGroups" :key="group.key" class="medicine-group">
           <div class="medicine-head">
             <div class="type-dot"><AppIcon name="pill" :size="18" /></div>
-            <div class="medicine-head-main"><b>{{ group.name }}</b><span class="tiny muted">{{ group.plans.length }} 个计划<span v-if="group.nextText"> · 下次 {{ group.nextText }}</span></span></div>
+            <div class="medicine-head-main"><MedicineNameLink :medicine-id="group.medicineId" :missing="group.missing" :label="group.name || '药品已删除'" /><span class="tiny muted">{{ group.plans.length }} 个计划<span v-if="group.nextText"> · 下次 {{ group.nextText }}</span></span></div>
           </div>
           <article v-for="(p, pi) in group.plans" :key="p.id" class="card plan-card" @click="router.push('/plans/' + p.id)">
             <div class="plan-main">
@@ -189,6 +189,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import DateField from '../components/DateField.vue'
+import MedicineNameLink from '../components/MedicineNameLink.vue'
 import { eventApi, planApi, type DoseEvent, type Plan } from '../api/medcare'
 import { frequencyLabel as frequencyLabelShared, planDisplayBadge, planDisplayLabel, planStatusLabel } from '../utils/plan'
 import { isDoseCorrected } from '../utils/doseFix'
@@ -295,13 +296,13 @@ const monthGroups = computed(() => {
 })
 
 const medicineGroups = computed(() => {
-  const map = new Map<string, { key: string; name: string; plans: Plan[]; nextText: string }>()
+  const map = new Map<string, { key: string; name: string; medicineId: number; missing: boolean; plans: Plan[]; nextText: string }>()
   for (const p of plans.value) {
     if (!matchesType(evCat(p))) continue
     // 按药名视图支持搜索：药品名或计划标题命中即保留该计划。
     if (!matchesPlanQuery(p)) continue
     const key = String(p.medicine_id || p.medicine_name)
-    if (!map.has(key)) map.set(key, { key, name: p.medicine_name, plans: [], nextText: '' })
+    if (!map.has(key)) map.set(key, { key, name: p.medicine_name, medicineId: Number(p.medicine_id || 0), missing: !!p.medicine_missing, plans: [], nextText: '' })
     map.get(key)!.plans.push(p)
   }
   const groups = [...map.values()]

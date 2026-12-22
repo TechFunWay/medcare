@@ -57,7 +57,7 @@
             <span class="event-index overdue">{{ idx + 1 }}</span>
             <div class="type-dot" :class="evCat(ev)"><AppIcon :name="typeIcon(evCat(ev))" :size="18" /></div>
             <div class="event-main">
-              <div class="event-title-row"><span class="event-title">{{ ev.medicine_name || '药品已删除' }}</span><span v-if="ev.medicine_missing" class="badge missed">药品已删除</span><span class="badge type-badge" :class="evCat(ev)">{{ categoryLabel(evCat(ev)) }}</span><span class="badge missed">{{ overdueLabel(ev) }}</span></div>
+              <div class="event-title-row"><MedicineNameLink as="span" class="event-title" :medicine-id="ev.medicine_id" :missing="!!ev.medicine_missing" :label="ev.medicine_name || '药品已删除'" /><span v-if="ev.medicine_missing" class="badge missed">药品已删除</span><span class="badge type-badge" :class="evCat(ev)">{{ categoryLabel(evCat(ev)) }}</span><span class="badge missed">{{ overdueLabel(ev) }}</span></div>
               <div class="event-dose-row">
                 <span class="event-dose">{{ ev.dose_amount }} {{ ev.dose_unit }}</span>
                 <span v-if="isDoseCorrected(ev)" class="badge corrected">已更正</span>
@@ -85,7 +85,7 @@
       <section v-if="dashboard?.next_event && !typeFilter && !statusFilter" class="card next-card">
         <div class="next-main">
           <div class="eyebrow">下一项</div>
-          <div class="next-title">{{ dashboard.next_event.local_time }} · {{ dashboard.next_event.medicine_name }}<span class="badge type-badge" :class="evCat(dashboard.next_event)" style="margin-left:6px">{{ categoryLabel(evCat(dashboard.next_event)) }}</span></div>
+          <div class="next-title">{{ dashboard.next_event.local_time }} · <MedicineNameLink as="span" :medicine-id="dashboard.next_event.medicine_id" :missing="!!dashboard.next_event.medicine_missing" :label="dashboard.next_event.medicine_name" /><span class="badge type-badge" :class="evCat(dashboard.next_event)" style="margin-left:6px">{{ categoryLabel(evCat(dashboard.next_event)) }}</span></div>
           <div class="event-dose-row" style="margin-top:8px">
             <span class="event-dose">{{ dashboard.next_event.dose_amount }} {{ dashboard.next_event.dose_unit }}</span>
             <span v-if="stockText(dashboard.next_event)" class="event-stock" :class="{ empty: Number(dashboard.next_event.stock_quantity || 0) <= 0 }">{{ stockText(dashboard.next_event) }}</span>
@@ -112,7 +112,7 @@
             </button>
             <div class="event-main" @click="openActions(ev)">
               <div class="event-title-row">
-                <span class="event-title">{{ ev.medicine_name || '药品已删除' }}</span>
+                <MedicineNameLink as="span" class="event-title" :medicine-id="ev.medicine_id" :missing="!!ev.medicine_missing" :label="ev.medicine_name || '药品已删除'" />
                 <span v-if="ev.medicine_missing" class="badge missed">药品已删除</span>
                 <span class="badge type-badge" :class="evCat(ev)">{{ categoryLabel(evCat(ev)) }}</span>
                 <span class="badge" :class="statusClass(ev)">{{ statusLabel(ev) }}</span>
@@ -163,6 +163,16 @@
         <p v-else>用药计划还没建好，请联系管理员或监护人添加；建好后你会在这里看到今天的安排。</p>
       </section>
 
+      <section v-if="noPlanAlerts.length" class="section">
+        <div class="section-head"><h2>用药计划提醒</h2><router-link to="/medicines" class="small" style="color:var(--mc-primary-strong);font-weight:700">去建计划</router-link></div>
+        <div class="list">
+          <div v-for="(m, i) in noPlanAlerts.slice(0, 3)" :key="m.id" class="card alert-row">
+            <span class="row-index">{{ i + 1 }}</span><span class="badge warn">一周无计划</span>
+            <div style="flex:1;min-width:0"><div style="font-weight:700">{{ m.name }}</div><div class="tiny muted">超过 7 天没有用药计划</div></div>
+            <router-link :to="'/plans/new?medicine_id=' + m.id" class="small" style="color:var(--mc-primary-strong);font-weight:700">去建计划</router-link>
+          </div>
+        </div>
+      </section>
       <section v-if="alerts.length" class="section">
         <div class="section-head"><h2>库存提醒</h2><router-link to="/medicines" class="small" style="color:var(--mc-primary-strong);font-weight:700">去补货</router-link></div>
         <div class="list">
@@ -285,6 +295,7 @@ import { useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import DateField from '../components/DateField.vue'
 import DoseCorrectionDialog from '../components/DoseCorrectionDialog.vue'
+import MedicineNameLink from '../components/MedicineNameLink.vue'
 import { eventApi, medicineApi, planApi, type Dashboard, type DoseEvent, type DoseFixRecord, type Medicine } from '../api/medcare'
 import { DOSE_FIX_PREVIEW_FAILED_TOAST, DOSE_FIX_REASON_TEXT, doseFixDoneToast, formatStockWithDebt, isDoseCorrected, useDoseFixFlow } from '../utils/doseFix'
 import { useBookStore } from '../stores/book'
@@ -298,6 +309,7 @@ const router = useRouter()
 const dashboard = ref<Dashboard | null>(null)
 const loading = ref(true)
 const alerts = ref<Medicine[]>([])
+const noPlanAlerts = ref<Medicine[]>([])
 const date = ref(localDate())
 const actionEvent = ref<DoseEvent | null>(null)
 const adjustEvent = ref<DoseEvent | null>(null)
@@ -616,6 +628,7 @@ async function load(opts: { keepScroll?: boolean } = {}) {
     dashboard.value = dash.data?.data || null
     const a = alertRes?.data?.data || {}
     alerts.value = [...(a.low_stock || []), ...(a.expiring || []), ...(a.expired || [])]
+      noPlanAlerts.value = a.no_plan_week || []
     if (keep) restoreScroll(keep)
   } catch (e: any) {
     ui.showToast(e?.response?.data?.message || '读取今日安排失败', 'error')

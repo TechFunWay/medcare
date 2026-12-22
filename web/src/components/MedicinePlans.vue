@@ -4,7 +4,7 @@
       <h2>用药计划</h2>
       <div class="head-links">
         <button class="link-btn" @click="router.push('/plans')">全部计划</button>
-        <button v-if="book.canPlanCreate && book.canPlanView" class="btn btn-primary btn-xs" @click="router.push('/plans/new?medicine_id=' + medicineId)">
+        <button v-if="book.canPlanCreate && book.canPlanView" class="btn btn-primary btn-xs" @click="router.push('/plans/new?medicine_id=' + medicineId + '&from=medicine')">
           <AppIcon name="plus" :size="14" />新建
         </button>
       </div>
@@ -13,10 +13,10 @@
     <div v-if="loading" class="card muted">计划加载中…</div>
     <div v-else-if="!plans.length" class="card muted plan-empty">
       <span>这个药品还没有用药计划。</span>
-      <button v-if="book.canPlanCreate && book.canPlanView" class="link-btn" @click="router.push('/plans/new?medicine_id=' + medicineId)">去建一个</button>
+      <button v-if="book.canPlanCreate && book.canPlanView" class="link-btn" @click="router.push('/plans/new?medicine_id=' + medicineId + '&from=medicine')">去建一个</button>
     </div>
     <div v-else class="list">
-      <router-link v-for="p in plans" :key="p.id" :to="'/plans/' + p.id" class="card plan-row">
+      <router-link v-for="p in plans" :key="p.id" :to="{ path: '/plans/' + p.id, query: { from: 'medicine', medicine_id: String(medicineId) } }" class="card plan-row">
         <div class="plan-body">
           <div class="plan-title"><b>{{ p.title || '用药计划' }}</b><span class="badge" :class="planDisplayBadge(p)">{{ planDisplayLabel(p) }}</span></div>
           <div class="tiny muted plan-meta">

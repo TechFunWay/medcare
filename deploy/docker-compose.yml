@@ -1,31 +1,71 @@
-# 部署文件（随发行产物分发）
-# 本文件由发行脚本复制到 release/<版本>/ 目录，镜像 tag 自动替换为当前版本。
+# ============================================================
+# 用药管理（medcare）Docker 部署文件 · 固定版本（docker-compose.v0.7.0.yml）
+# ============================================================
+# 零基础照着做：
+#   1. 先安装 Docker Desktop（Windows / macOS）或 Docker Engine + Compose 插件（Linux），
+#      终端里执行 docker version 能看到版本号即可。
+#   2. 打开终端进入本文件所在目录，执行：
+#        docker compose up -d
+#      首次会自动拉取 techfunways/medcare:v0.7.0 镜像并创建容器，看到 Container techfunway-medcare Started 即成功。
+#   3. 浏览器打开 http://本机局域网IP:8913 访问用药管理，首次使用按页面提示创建管理员。
+#      本机与 NAS 请用局域网 IP，不要只试 127.0.0.1。
+#   4. 看状态：docker compose ps；看日志：docker compose logs -f medcare；停止：docker compose down。
+#      停止只删容器，同级的 ./data 文件夹仍然保留，下次 up 自动继续用旧数据。
+#   5. 升级：换成本次新版的 docker-compose.v<新版本>.yml，再执行 docker compose up -d。
+#      升级前建议先停服务并复制一份 ./data 备份，不要删除 ./data。
 #
-# 用法：
-#   cd release/<版本>
-#   docker compose up -d
+# 常见问题：
+#   - 端口被占用（Bind for 0.0.0.0:8913 failed / address already in use）：
+#     把下面 ports 左侧的 8913 改成空闲端口，例如 "18913:8913"，再重新 up。
+#   - 拉镜像失败（failed to resolve reference / pull access denied / timeout）：
+#     确认能访问 Docker Hub 并 docker login；公司网络或代理环境检查 Docker 的代理设置。
+#   - 启动后打不开：等 10~30 秒再 docker compose ps 看是否 healthy/running，
+#     用 docker compose logs --tail=100 medcare 看具体报错。
+#   - 数据在哪里：就是本文件同级的 ./data 文件夹，里面有数据库、上传的图片和日志。
+#     首次 up 自动创建；升级、重建容器都别删；彻底清空重装才先 down 再手动删除 ./data。
+#     （docker compose down -v 只清命名卷，不会删除 ./data 这种同级绑定目录。）
+#   - 旧版用的是命名卷 medcare-data（实际名称常带项目前缀，如 medcare_medcare-data）：本版不会自动读取旧卷里的数据。
+#     需要旧数据请把旧卷内容复制到 ./data（见 README 的 Docker 章节「从旧命名卷迁移」）；
+#     不迁移就像全新安装一样看不到旧数据，但旧命名卷仍然保留，可随时再迁。
 #
-# 镜像说明：
-#   - 本机已构建：docker load -i techfunway-medcare-v<版本>-multiarch.oci.tar
-#   - 远程部署：需先将对应版本镜像推送到镜像仓库后再拉取
-#
-# 升级方式：
-#   切换到新版本发行目录后执行 docker compose up -d；
-#   数据（SQLite/上传文件/日志/配置）持久化在 named volume 中，升级不丢数据。
+# 说明：配置项后面的 # 是给人看的注释，不影响运行。
+# ============================================================
 services:
   techfunway-medcare:
-    image: techfunways/medcare:v0.6.0
+    # 服务名称（Compose 内部使用）；改了之后 docker compose logs 等命令里的名字也要跟着改。
+    image: techfunways/medcare:v0.7.0 # 固定版本镜像；升级时改用新版 compose 文件，不要手动改成别的 tag。
+    # 容器名，方便 docker logs / docker restart 直接用；同一台机器不能有两个同名容器。
     container_name: techfunway-medcare
+    # 端口映射：左边是宿主机端口（浏览器访问用），右边是容器内应用端口。
     ports:
-      - "8913:8913"
+      - "8913:8913" # 默认左边 8913；被占用只改左边，例如 "18913:8913"，右边必须保持 8913。
+    # 数据目录挂载：左边 ./data 是宿主机上本文件同级的文件夹，右边是容器内路径。
     volumes:
-      - medcare-data:/app/data
+      # ./data 里是数据库、上传的图片和日志；首次 up 自动创建，升级别删，备份就复制这个文件夹。
+      # 彻底清空重装：先 docker compose down，再手动删除 ./data 文件夹。
+      # down -v 不会删除这种绑定目录。不要改回命名卷，否则看不到数据，也读不到旧命名卷里的数据。
+      - ./data:/app/data # 左边宿主机同级 data 文件夹:右边容器内 /app/data，两边要对应。
+    # 环境变量：每项都是 键=值；下面开启的是常用默认项，其余是注释掉的可选项。
     environment:
+      # 时区：业务统一按北京时间；改错会让日志与界面时间不对。
       - TZ=Asia/Shanghai
+      # 日志模式：release 是日常正式运行；debug 输出更详细，默认 release 不改。
       - ENV=release
+      # 容器内数据目录，必须和上面 volumes 右边 /app/data 完全一致；改错会读不到数据。
       - DATA_DIR=/app/data
-    command: ["-data-dir", "/app/data", "-web-dir", "./static/dist", "-device-type", "docker"]
+      # 可选：容器内监听端口，默认 8913（Dockerfile 已设置）；要改就去掉行首 #，并同步改 ports 左右两边，否则打不开。
+      # - PORT=8913
+      # 可选：公开接口每分钟限流次数，默认 20；0 表示不限流。对外网开放时不要设 0，避免被刷。
+      # - RATE_LIMIT=20
+      # 可选：允许跨站访问的来源，默认 * 表示全部；只允许自己的域名时改成 https://你的域名。
+      # - CORS_ORIGIN=*
+      # 可选：日志保留天数，默认 30 天；0 永久保留。设太小会快速清旧日志，设 0 占更多磁盘。
+      # - LOG_RETENTION_DAYS=30
+      # 可选：监听地址，留空默认只绑本机回环与容器内局域网 IPv4（不监听 IPv6 全地址）；
+      # 要公网可达（全部 IPv4+IPv6，有暴露风险）才改成 0.0.0.0。
+      # - HOST=0.0.0.0
+    # 启动参数：-data-dir 是容器内数据目录，-web-dir 是镜像内前端目录，-device-type 只用于匿名统计平台分布。
+    command: ["-data-dir", "/app/data", "-web-dir", "./static/dist", "-device-type", "docker"] # 前端位于镜像内 ./static/dist，已带好，不用改。
+    # 重启策略：unless-stopped 表示容器异常退出或机器重启后自动拉起，除非你手动 stop/down。
+    # 改成 no 每次要手动启动；改成 always 手动停后机器重启也会拉起。默认保持 unless-stopped。
     restart: unless-stopped
-
-volumes:
-  medcare-data:

@@ -67,7 +67,7 @@
       <article v-for="(x, i) in items" :key="x.id" class="card detail-row">
         <div class="dr-main">
           <div class="dr-title">
-            <span class="row-index">{{ i + 1 }}</span><b>{{ x.medicine_name || '药品已删除' }}</b>
+            <span class="row-index">{{ i + 1 }}</span><MedicineNameLink :medicine-id="x.medicine_id" :missing="!!x.medicine_missing" :label="x.medicine_name || '药品已删除'" />
             <span class="badge" :class="movementBadge(x.type)">{{ movementTypeLabel(x.type) }}</span>
             <span class="badge pending">{{ entrySourceLabel(x.entry_source) }}</span>
             <span v-if="isDoseCorrected(x)" class="badge corrected">已更正</span>
@@ -106,6 +106,7 @@ import { useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import DateField from '../components/DateField.vue'
 import FilterPanel from '../components/FilterPanel.vue'
+import MedicineNameLink from '../components/MedicineNameLink.vue'
 import SheetSelect from '../components/SheetSelect.vue'
 import { medicineApi, stockApi, type Medicine, type StockMovementItem } from '../api/medcare'
 import StockInEditSheet from '../components/StockInEditSheet.vue'

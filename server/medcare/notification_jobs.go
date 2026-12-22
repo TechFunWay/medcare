@@ -1123,6 +1123,10 @@ func runLowStockNotify() {
             if m.LowStockNotifyDisabled {
                 continue
             }
+            // 停用的药品不提示库存（库存预警与低库存通知都跳过）。
+            if m.Disabled {
+                continue
+            }
             level := ""
             if m.StockQuantity <= 0 {
                 level = "out"

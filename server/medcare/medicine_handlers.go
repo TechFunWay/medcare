@@ -39,6 +39,7 @@ type MedicineDTO struct {
     SupplyDays        *float64   `json:"supply_days,omitempty"`
     LowStockThreshold float64    `json:"low_stock_threshold"`
     LowStockNotifyEnabled bool   `json:"low_stock_notify_enabled"`
+    Disabled          bool       `json:"disabled"`
     ExpiryWarnDays    int        `json:"expiry_warn_days"`
     UnitPrice         float64    `json:"unit_price"`
     StockStatus       string     `json:"stock_status"`
@@ -254,6 +255,7 @@ func handleCreateMedicine(db *gorm.DB) gin.HandlerFunc {
             Notes             string   `json:"notes"`
             LowStockThreshold float64  `json:"low_stock_threshold"`
             LowStockNotifyEnabled *bool `json:"low_stock_notify_enabled"`
+            Disabled          *bool    `json:"disabled"`
             ExpiryWarnDays    int      `json:"expiry_warn_days"`
             UnitPrice         float64  `json:"unit_price"`
         }
@@ -287,6 +289,7 @@ func handleCreateMedicine(db *gorm.DB) gin.HandlerFunc {
             Category: in.Category, Form: in.Form, Spec: in.Spec, Unit: in.Unit, PackageSpec: in.PackageSpec,
             Manufacturer: in.Manufacturer, Color: in.Color, Notes: in.Notes, LowStockThreshold: in.LowStockThreshold,
             LowStockNotifyDisabled: in.LowStockNotifyEnabled != nil && !*in.LowStockNotifyEnabled,
+            Disabled: in.Disabled != nil && *in.Disabled,
             ExpiryWarnDays: in.ExpiryWarnDays, UnitPrice: clampPrice(in.UnitPrice), Version: 1, CreatedBy: userID, UpdatedBy: userID, CreatedAt: now, UpdatedAt: now,
         }
         if err := db.Create(&m).Error; err != nil {
@@ -560,6 +563,7 @@ func handleUpdateMedicine(db *gorm.DB) gin.HandlerFunc {
             Notes             string   `json:"notes"`
             LowStockThreshold float64  `json:"low_stock_threshold"`
             LowStockNotifyEnabled *bool `json:"low_stock_notify_enabled"`
+            Disabled          *bool    `json:"disabled"`
             ExpiryWarnDays    int      `json:"expiry_warn_days"`
             UnitPrice         *float64 `json:"unit_price"`
             Version           uint     `json:"version"`
@@ -594,6 +598,9 @@ func handleUpdateMedicine(db *gorm.DB) gin.HandlerFunc {
         }
         if in.LowStockNotifyEnabled != nil {
             m.LowStockNotifyDisabled = !*in.LowStockNotifyEnabled
+        }
+        if in.Disabled != nil {
+            m.Disabled = *in.Disabled
         }
         if in.ExpiryWarnDays > 0 {
             m.ExpiryWarnDays = in.ExpiryWarnDays
@@ -1179,7 +1186,7 @@ func handleStockAlerts(db *gorm.DB) gin.HandlerFunc {
         book, _ := getBook(db, contextBookID(c))
         today := todayIn(book.Timezone)
         var rows []Medicine
-        if err := db.Where("book_id = ? AND archived_at IS NULL", book.ID).Find(&rows).Error; err != nil {
+        if err := db.Where("book_id = ? AND archived_at IS NULL AND disabled = ?", book.ID, false).Find(&rows).Error; err != nil {
             response.ErrorInternal(c, "读取库存预警失败")
             return
         }
@@ -1196,7 +1203,13 @@ func handleStockAlerts(db *gorm.DB) gin.HandlerFunc {
             }
         }
         sort.Slice(expiring, func(i, j int) bool { return expiring[i].NearestExpiry < expiring[j].NearestExpiry })
-        response.Success(c, gin.H{"low_stock": low, "expiring": expiring, "expired": expired})
+        noPlan := make([]MedicineDTO, 0)
+        if noPlanRows, err := findNoPlanWeekMedicines(db, book.ID); err == nil {
+            if list, err := medicinesToDTOs(db, book.ID, noPlanRows, today); err == nil {
+                noPlan = list
+            }
+        }
+        response.Success(c, gin.H{"low_stock": low, "expiring": expiring, "expired": expired, "no_plan_week": noPlan})
     }
 }
 

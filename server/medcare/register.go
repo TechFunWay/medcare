@@ -158,6 +158,9 @@ func setupAuthRoutes(api *gin.RouterGroup, db *gorm.DB) {
     // 所以目标本那边要求「药品与库存 · 新增」（见 resolveTransferTarget）。
     book.POST("/medicines/:id/transfer", requirePermission(db, PermMedicineEdit), handleTransferMedicine(db))
     book.DELETE("/medicines/:id", requirePermission(db, PermMedicineDelete), handleArchiveMedicine(db, true))
+    // 药品启用 / 停用：停用后不提示库存和计划（数据保留）。
+    book.POST("/medicines/:id/disable", requirePermission(db, PermMedicineEdit), handleSetMedicineDisabled(db, true))
+    book.POST("/medicines/:id/enable", requirePermission(db, PermMedicineEdit), handleSetMedicineDisabled(db, false))
 
     // 地点库属于「用药计划」模块：打针输液要在计划里选地点。
     book.GET("/locations", requirePermission(db, PermPlanView), handleListLocations(db))
@@ -180,6 +183,9 @@ func setupAuthRoutes(api *gin.RouterGroup, db *gorm.DB) {
     book.POST("/plans/:id/dose-fix/preview", requirePermission(db, PermPlanView), handlePreviewDoseFix(db))
     book.GET("/dose-fixes", requirePermission(db, PermPlanView), handleListDoseFixes(db))
     book.POST("/dose-fixes/:id/undo", requirePermission(db, PermPlanEdit), handleUndoDoseFix(db))
+    // 历史计划补出库：预览只读（计划查看）；执行会补记事件并扣库存，要「计划修改」+「药品修改」两格。
+    book.GET("/plans/:id/backfill-stock/preview", requirePermission(db, PermPlanView), handlePreviewPlanStockBackfill(db))
+    book.POST("/plans/:id/backfill-stock", requirePermission(db, PermPlanEdit), handleBackfillPlanStock(db))
 
     // 今日与日历：查看 / 点提醒 / 点完成三格。
     book.GET("/dashboard", requirePermission(db, PermTodayView), handleDashboard(db))

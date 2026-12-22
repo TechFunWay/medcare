@@ -3,7 +3,7 @@
 把每一次吃药、打针、输液都记清楚，家人可以一起管。
 
 面向用药人与监护人的协作式用药本：药品库存、用药计划、到点提醒、打卡记录、处方识别与依从性统计。
-当前版本 **v0.6.0**，已在飞牛 NAS 真机安装并完成通知渠道、处方识别与剂量更正的联调。
+当前版本 **v0.7.0**，已在飞牛 NAS 真机安装并完成通知渠道、处方识别与剂量更正的联调。
 
 ## 它解决什么问题
 
@@ -27,8 +27,8 @@
 | 默认端口 | 8913 |
 | 技术栈 | smallgo 框架实例 + Go/Gin/GORM/SQLite + Vue 3/TypeScript/Vite |
 | 前端 | 全新设计系统（5 套配色 × 亮暗），不复用 smallgo 主题 |
-| 当前版本 | v0.6.0 |
-| 真机 | 飞牛 NAS（x86 与 ARM 两台），v0.1.0 起连续升级验证到 v0.6.0 |
+| 当前版本 | v0.7.0 |
+| 真机 | 飞牛 NAS（x86 与 ARM 两台），v0.1.0 起连续升级验证到 v0.7.0 |
 
 ## 功能一览
 
@@ -260,7 +260,7 @@
 ### 5. 方式四：Docker（推荐 NAS / 服务器）
 
 1. **先装 Docker**：Windows / macOS 装 [Docker Desktop](https://www.docker.com/products/docker-desktop/)，Linux 用 `curl -fsSL https://get.docker.com | sh`。装完等托盘图标变绿，或 `docker info` 能正常输出再继续。
-2. **推荐用 compose**：发行目录里已经带了一份 `docker-compose.yml`，进入该目录 `docker compose up -d` 即可；下面这份是等价内容，放进一个空目录也行：
+2. **推荐用 compose**：发行目录里带了两份 compose——`docker-compose.v0.7.0.yml` 固定本版本，`docker-compose.latest.yml` 自动跟随 latest。进入该目录 `docker compose -f docker-compose.v0.7.0.yml up -d` 即可；下面这份是等价内容，放进一个空目录也行：
 
    ```yaml
    services:
@@ -270,39 +270,48 @@
        ports:
          - "8913:8913"             # 左边是本机端口，右边是容器内端口，别改右边
        volumes:
-         - medcare-data:/app/data  # 数据卷：数据库 / 上传 / 日志都在这里
+         - ./data:/app/data        # 数据：数据库 / 上传 / 日志都在同级 data 文件夹
        environment:
          - TZ=Asia/Shanghai
          - ENV=release
          - DATA_DIR=/app/data
        command: ["-data-dir", "/app/data", "-web-dir", "./static/dist"]   # 镜像内前端在 static/dist，已替你带好
        restart: unless-stopped
-   
-   volumes:
-     medcare-data:
    ```
 
    ```bash
    docker compose up -d        # 启动
    docker compose logs -f      # 看日志，Ctrl+C 退出查看（不会停服务）
-   docker compose down         # 停止（数据在 medcare-data 卷里，不会丢）
+   docker compose down         # 停止（数据在同级 ./data 文件夹里，不会丢）
    docker compose pull && docker compose up -d   # 升级
    ```
 
    > Docker 镜像里前端放在 `/app/static/dist`，compose 的 `command` 已经写了 `-web-dir ./static/dist`，**不用你操心**；这和本机压缩包放在 `www` 不一样，别搞混。
+   >
+   > **数据在哪**：默认是 compose 同级的 `./data` 文件夹（首次 `up -d` 会自动创建），里面是数据库、上传的图片和日志。升级、重建容器都别删；彻底清空重装先 `docker compose down`，再手动删除 `./data` 文件夹（`down -v` 不会删这种绑定目录）。
+   >
+   > **多架构镜像归档**：`docker load -i` 需要 Docker 24+（启用 containerd 镜像存储，Docker Desktop 默认已开启）才能同时载入 amd64 与 arm64；较旧的 Docker 引擎只会导入一个架构，请直接用 Docker Hub 上的多架构镜像（`docker pull techfunways/medcare:v0.7.0`）或使用对应架构的安装包。
+   >
+   > **从旧命名卷迁移**：v0.7.0 之前默认用命名卷 `medcare-data`（实际名称通常带项目前缀，例如 `medcare_medcare-data`），新版 compose 用 `./data` 绑定，不会自动读取旧卷。要保留旧数据：先停掉旧容器，执行 `docker volume ls | grep medcare` 找到旧卷名，再把旧卷内容复制到 `./data`，例如：
+   >
+   > ```bash
+   > docker run --rm -v <旧卷名>:/from -v "$PWD/data":/to alpine sh -c 'cp -a /from/. /to/'
+   > ```
+   >
+   > 之后正常 `docker compose up -d`。不迁移的话旧卷仍会保留，但新容器会像全新安装一样看不到旧数据。
 3. **或者一条命令**：
 
    ```bash
    docker run -d --name techfunway-medcare \
      -p 8913:8913 \
-     -v medcare-data:/app/data \
+     -v "$PWD/data:/app/data" \
      -e TZ=Asia/Shanghai -e ENV=release -e DATA_DIR=/app/data \
      --restart unless-stopped \
      techfunways/medcare:latest
    ```
 
 4. **端口被占用**：改冒号**左边**的数字，例如 `-p 18913:8913`，然后访问 `http://localhost:18913`。改右边（容器内端口）会导致打不开，这是最常见的错误。
-5. **数据在哪**：用的是命名卷 `medcare-data`，`docker volume inspect medcare-data` 能看到宿主机实际路径。**删容器不丢数据，删卷才丢。**
+5. **数据在哪**：就是 compose 文件同级的 `./data` 文件夹（里面是数据库、上传的图片与日志）。**删容器不丢数据，删掉 ./data 才丢。** 用 `docker run -v "$PWD/data:/app/data"` 时则是当前目录下的 `data` 文件夹。
 
 ### 6. 方式五：飞牛 fnOS（应用中心安装包）
 
@@ -319,7 +328,7 @@
 
 | 参数 | 默认值 | 是干什么的 | 什么时候需要改 |
 |---|---|---|---|
-| `-host` | `0.0.0.0` | 服务监听哪张网卡。`0.0.0.0` = 本机 + 局域网都能访问 | 只想让自己这台电脑访问（不给家人手机用）时填 `-host 127.0.0.1`；一般不用改 |
+| `-host` | 空（自动） | 直连端口监听地址。留空只绑本机 `127.0.0.1` 和本机各网卡的局域网 IPv4，**不监听 IPv6 全地址**（飞牛上架要求） | 一般不用改。只允许本机填 `127.0.0.1`；确实需要公网可达（全部 IPv4+IPv6，有暴露风险）填 `0.0.0.0`；飞牛包在「运行配置 → 监听地址」填 |
 | `-port` | `8913` | 服务监听哪个端口，就是浏览器地址里 `:` 后面那个数字 | 端口被别的软件占用时改，例如 `-port 18913`，然后访问 `http://localhost:18913` |
 | `-data-dir` | `./data` | **所有数据都放这个文件夹**：数据库、上传的图片、日志 | 想把数据放到别的盘（如 NAS 存储空间、D 盘）时改 |
 | `-web-dir` | `./`（当前目录） | 前端网页所在目录。程序会到这里找 `index.html` | **本机压缩包请显式写 `-web-dir ./www`**，否则打开 404；Docker 镜像内是 `-web-dir ./static/dist`（compose 已带，不用管） |

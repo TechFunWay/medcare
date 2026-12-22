@@ -50,7 +50,7 @@ type Config struct {
 var C Config
 
 func Parse() Config {
-	flag.StringVar(&C.Host, "host", "0.0.0.0", "服务监听地址（默认 0.0.0.0，局域网可访问；只允许本机访问可填 127.0.0.1，环境变量 HOST）")
+	flag.StringVar(&C.Host, "host", "", "监听地址：留空=仅本机回环+局域网 IPv4（不监听 IPv6 全地址）；0.0.0.0=全部地址（含 IPv6，公网可达）；127.0.0.1=仅本机（环境变量 HOST）")
 	flag.IntVar(&C.Port, "port", 8913, "服务监听端口（环境变量 PORT）")
 	flag.StringVar(&C.DataDir, "data-dir", "./data", "数据目录：数据库、上传文件、日志（环境变量 DATA_DIR）")
 	flag.StringVar(&C.WebDir, "web-dir", "./", "前端静态文件目录")
@@ -226,8 +226,8 @@ func PrintHelp() {
 
 启动参数:
   -host string
-        服务监听地址（默认 0.0.0.0 全部网卡，局域网可访问；
-        只允许本机访问可填 127.0.0.1，环境变量 HOST）
+        监听地址：留空=只绑本机回环 127.0.0.1 与局域网 IPv4 地址（不监听 IPv6 全地址）；
+        0.0.0.0 = 全部地址（含 IPv6，公网可达）；127.0.0.1 = 仅本机；环境变量 HOST
   -port int
         服务监听端口（默认 8913，环境变量 PORT）
   -data-dir string

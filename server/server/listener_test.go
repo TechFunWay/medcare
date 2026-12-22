@@ -13,52 +13,51 @@ import (
 
 func TestListenBindingByDeploymentMode(t *testing.T) {
 	tests := []struct {
-		name         string
-		fnOSApp      bool
-		wantLoopback bool
+		name    string
+		fnOSApp bool
 	}{
-		{name: "ordinary binary listens on all interfaces", wantLoopback: false},
-		{name: "fnOS direct port also listens on all interfaces", fnOSApp: true, wantLoopback: false},
+		{name: "ordinary binary defaults to LAN IPv4"},
+		{name: "fnOS direct port also defaults to LAN IPv4", fnOSApp: true},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// macOS 的 Unix socket 路径有长度上限；t.TempDir 会带上很长的测试名。
 			dir, err := os.MkdirTemp("", "mc-listen-")
 			if err != nil {
 				t.Fatalf("create temp dir: %v", err)
 			}
 			defer os.RemoveAll(dir)
-			cfg := config.Config{
-				Port:          0,
-				FnOSApp:       tt.fnOSApp,
-				GatewaySocket: filepath.Join(dir, "app.sock"),
-				GatewayPrefix: "/app/techfunway-medcare",
-			}
+			cfg := config.Config{Port: 0, FnOSApp: tt.fnOSApp, GatewaySocket: filepath.Join(dir, "app.sock"), GatewayPrefix: "/app/techfunway-medcare"}
 			listeners, err := listen(cfg)
 			if err != nil {
 				t.Fatalf("listen: %v", err)
 			}
 			defer func() {
-				for _, binding := range listeners {
-					_ = binding.Listener.Close()
+				for _, b := range listeners {
+					_ = b.Listener.Close()
 				}
 			}()
-
-			tcpAddr, ok := listeners[0].Listener.Addr().(*net.TCPAddr)
-			if !ok {
-				t.Fatalf("first listener is %T, want TCP", listeners[0].Listener.Addr())
-			}
-			if tcpAddr.IP.IsLoopback() != tt.wantLoopback {
-				t.Fatalf("TCP bind = %s, loopback=%v, want %v", tcpAddr, tcpAddr.IP.IsLoopback(), tt.wantLoopback)
-			}
-			if tt.fnOSApp {
-				if len(listeners) != 2 || !listeners[1].IsFnOSGateway {
-					t.Fatalf("fnOS listeners = %d, want TCP plus trusted Unix gateway", len(listeners))
+			tcpCount := 0
+			for _, b := range listeners {
+				if b.IsFnOSGateway {
+					if _, ok := b.Listener.Addr().(*net.UnixAddr); !ok {
+						t.Fatalf("gateway listener is %T, want Unix", b.Listener.Addr())
+					}
+					continue
 				}
-				if _, ok := listeners[1].Listener.Addr().(*net.UnixAddr); !ok {
-					t.Fatalf("gateway listener is %T, want Unix", listeners[1].Listener.Addr())
+				tcpCount++
+				addr, ok := b.Listener.Addr().(*net.TCPAddr)
+				if !ok {
+					t.Fatalf("listener is %T, want TCP", b.Listener.Addr())
 				}
+				if addr.IP.To4() == nil || addr.IP.IsUnspecified() || !isLANIPv4(addr.IP) {
+					t.Fatalf("TCP bind = %s, want concrete LAN IPv4 only", addr)
+				}
+			}
+			if tcpCount == 0 {
+				t.Fatal("no TCP listener")
+			}
+			if tt.fnOSApp && (len(listeners) != tcpCount+1 || !listeners[len(listeners)-1].IsFnOSGateway) {
+				t.Fatalf("fnOS listeners = %d, want TCP plus trusted Unix gateway", len(listeners))
 			}
 		})
 	}

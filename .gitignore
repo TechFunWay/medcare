@@ -67,3 +67,6 @@ tmp/*
 # README 引用的展示图以 docs/screenshots/ 为准，那份才跟踪。
 # 必须写成 /screenshots/（只锚定根目录），否则连 docs/screenshots/ 一起被忽略。
 /screenshots/
+
+# 后端目录内的构建缓存（tmp/* 是根锚定的，罩不住 server/tmp）
+server/tmp/

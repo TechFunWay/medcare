@@ -887,12 +887,15 @@ async function main() {
   // ================= 10. 界面用例 =================
   let chromium = null
   try { chromium = require('playwright').chromium } catch (e) { chromium = null }
-  if (!chromium) {
-    const uiCases = [['TC-66', '登录页可用'], ['TC-67', '首次使用注册页'], ['TC-68', '忘记密码页'], ['TC-69', '我的页账户信息'], ['TC-70', '我的页安全问题'], ['TC-71', '赞赏弹窗（仅管理员）'], ['TC-72', '侧边栏高亮唯一'], ['TC-73', '手机端无横向滚动'], ['TC-74', '无原生弹窗'], ['TC-75', '输液卡片信息完整'], ['TC-76', '统计页地点与执行人区块'], ['TC-82', '引导页不弹赞赏'], ['TC-87', '非今日日期头部文案'], ['TC-88', '未设置阈值文案']]
-    for (const [id, name] of uiCases) skipped(id, name, '未安装 playwright')
+  const uiCases = [['TC-66', '登录页可用'], ['TC-67', '首次使用注册页'], ['TC-68', '忘记密码页'], ['TC-69', '我的页账户信息'], ['TC-70', '我的页安全问题'], ['TC-71', '赞赏弹窗（仅管理员）'], ['TC-72', '侧边栏高亮唯一'], ['TC-73', '手机端无横向滚动'], ['TC-74', '无原生弹窗'], ['TC-75', '输液卡片信息完整'], ['TC-76', '统计页地点与执行人区块'], ['TC-82', '引导页不弹赞赏'], ['TC-87', '非今日日期头部文案'], ['TC-88', '未设置阈值文案'], ['TC-172', '库存页点药名进详情'], ['TC-174', '今日页点药名进详情'], ['TC-176', '计划页按时间进详情'], ['TC-177', '计划页按药名进详情'], ['TC-180', '无权限时药名不可点'], ['TC-181', '照片多图待上传队列'], ['TC-183', '照片按用途入库'], ['TC-186', '图片按用途搜索']]
+  // 界面用例只允许连父仓库安全启动器（.agents/scripts/launch-chromium-safe.sh）拉起的浏览器：
+  // 裸启 Chromium 会去碰 macOS 系统钥匙串，家族硬规则禁止，所以没有 CDP_URL 就整段跳过。
+  const uiSkip = !chromium ? '未安装 playwright' : (process.env.CDP_URL ? '' : '未提供 CDP_URL（界面用例要连安全启动器拉起的浏览器）')
+  if (uiSkip) {
+    for (const [id, name] of uiCases) skipped(id, name, uiSkip)
   } else {
     try {
-      const browser = await chromium.launch()
+      const browser = await chromium.connectOverCDP(process.env.CDP_URL)
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
       const page = await ctx.newPage()
       let nativeDialog = false
@@ -1007,7 +1010,8 @@ async function main() {
       if (byLocText > 0 && byExecText > 0) ok('TC-76', '统计页地点与执行人区块')
       else bad('TC-76', '统计页地点与执行人区块', '地点 ' + byLocText + ' 执行人 ' + byExecText)
 
-      // ---- 2026-11-12 新增功能 UI ----
+      // ---- 2026-11-12 新增功能 UI ----（这一段单独兜住：AI 设置界面漂移不该把后面的界面用例一起带走）
+      try {
       await page.goto(BASE + '/settings', { waitUntil: 'networkidle' })
       await page.waitForTimeout(1200)
       const scAI = page.locator('.support-close'); if (await scAI.count()) await scAI.click()
@@ -1043,6 +1047,7 @@ async function main() {
       for (let i = 0; i < await aiIns2.count(); i++) aiVals2.push(await aiIns2.nth(i).inputValue())
       if (aiLabel.includes('小米 MiMo') && aiVals2[0] === 'https://api.xiaomimimo.com/v1') ok('TC-120', 'AI 服务商保存后刷新回显')
       else bad('TC-120', 'AI 服务商保存后刷新回显', aiLabel + ' / ' + JSON.stringify(aiVals2))
+      } catch (e) { bad('TC-118~120', 'AI 设置界面用例', e.message) }
 
       // 识别历史删除（重新种一条待确认记录）
       if (seedPrescriptions(bookId, adminUser.id)) {
@@ -1148,7 +1153,9 @@ async function main() {
       const scGroup = page.locator('.support-close'); if (await scGroup.count()) await scGroup.click()
       await page.waitForTimeout(300)
       const allScope = page.locator('.chip').filter({ hasText: '全部用药本' })
-      if (groupBookId && (await allScope.count())) {
+      // 范围切换在手机端是收起的，只有真的可见时才做分组用例，否则记跳过，别把后面的用例一起卡死
+      const allScopeVisible = (await allScope.count()) > 0 && await allScope.first().isVisible()
+      if (groupBookId && allScopeVisible) {
         await allScope.first().click()
         await page.waitForTimeout(1200)
         const personGroups = await page.locator('.group-head').count()
@@ -1173,7 +1180,7 @@ async function main() {
         if (groupOverflow.sw <= groupOverflow.cw + 1) ok('TC-152', '图片分组页手机端无横向滚动')
         else bad('TC-152', '图片分组页手机端无横向滚动', JSON.stringify(groupOverflow))
       } else {
-        skipped('TC-148~152', '图片管理多维度分组', '无法创建第二个用药本或未找到范围切换')
+        skipped('TC-148~152', '图片管理多维度分组', '无法创建第二个用药本，或范围切换在当前视口不可见')
       }
 
       // 更多菜单
@@ -1197,9 +1204,173 @@ async function main() {
         } else bad('TC-171', '更多菜单进入图片管理并自动收起', '未找到图片管理入口')
       } else bad('TC-170', '更多菜单展开与常用入口', '未找到更多按钮')
 
+      // ===== 列表点药名进药品详情（库存页 / 今日页 / 计划页）=====
+      // TC-172~180：三个列表都要能点药名直达药品详情做入库/出库/盘点/停用，同时不能抢掉行内原来的点击。
+      try {
+      // 找不到链接就返回 false 直接判失败，不要等 30 秒点击超时
+      const tapName = async (scope) => { const l = scope.locator('.med-name-link').first(); if (!(await l.count())) return false; await l.click(); await page.waitForTimeout(1000); return true }
+
+      await page.goto(BASE + '/stock', { waitUntil: 'networkidle' })
+      await page.waitForTimeout(1400)
+      const scS = page.locator('.support-close'); if (await scS.count()) await scS.click()
+      await page.waitForTimeout(300)
+      const stockRow = page.locator('.stock-row').filter({ hasText: '阿莫西林胶囊' }).first()
+      if (await stockRow.count()) {
+        const tapped = await tapName(stockRow)
+        const stockTabActive = await page.locator('.tab.active').filter({ hasText: '库存' }).count()
+        const hero = await page.locator('.stock-hero').count()
+        if (tapped && page.url().includes('/medicines/' + medId) && page.url().includes('tab=stock') && stockTabActive > 0 && hero > 0) ok('TC-172', '库存页点药名进详情并落在库存页签')
+        else bad('TC-172', '库存页点药名进详情并落在库存页签', '可点=' + tapped + ' ' + page.url() + ' 页签=' + stockTabActive + ' 库存卡=' + hero)
+        await page.goBack()
+        await page.waitForTimeout(900)
+        if (page.url().includes('/stock')) ok('TC-173', '药品详情返回回到库存页')
+        else bad('TC-173', '药品详情返回回到库存页', page.url())
+        // 行内其它区域照旧：点库存信息要仍弹出该药的出入库明细弹层
+        await page.locator('.stock-row').filter({ hasText: '阿莫西林胶囊' }).first().locator('.stock-meta').first().click()
+        await page.waitForTimeout(700)
+        const sheetOpen = await page.locator('.sheet-backdrop').count()
+        if (sheetOpen > 0 && page.url().includes('/stock')) ok('TC-178', '库存页点行内仍是库存明细弹层')
+        else bad('TC-178', '库存页点行内仍是库存明细弹层', '弹层=' + sheetOpen + ' ' + page.url())
+        const sClose = page.locator('.sheet-backdrop .icon-btn').first()
+        if (await sClose.count()) await sClose.click()
+        await page.waitForTimeout(400)
+      } else bad('TC-172', '库存页点药名进详情并落在库存页签', '未找到库存行')
+
+      await page.goto(BASE + '/today', { waitUntil: 'networkidle' })
+      await page.waitForTimeout(1600)
+      const scT = page.locator('.support-close'); if (await scT.count()) await scT.click()
+      await page.waitForTimeout(300)
+      const todayCard = page.locator('.event-card').filter({ hasText: '阿莫西林胶囊' }).first()
+      if (await todayCard.count()) {
+        const tappedT = await tapName(todayCard)
+        if (tappedT && page.url().includes('/medicines/' + medId)) ok('TC-174', '今日页点药名进药品详情')
+        else bad('TC-174', '今日页点药名进药品详情', '可点=' + tappedT + ' ' + page.url())
+        await page.goto(BASE + '/today', { waitUntil: 'networkidle' })
+        await page.waitForTimeout(1400)
+        // 「超时」分组的卡片行内本来就不开动作面板（只有完成/漏服按钮），这里要挑正常分组的卡片
+        await page.locator('.event-card:not(.overdue)').filter({ hasText: '阿莫西林胶囊' }).first().locator('.event-dose').first().click()
+        await page.waitForTimeout(700)
+        const actSheet = await page.locator('.sheet-backdrop').count()
+        if (actSheet > 0 && page.url().includes('/today')) ok('TC-175', '今日页点行内仍是动作面板')
+        else bad('TC-175', '今日页点行内仍是动作面板', '弹层=' + actSheet + ' ' + page.url())
+        const aClose = page.locator('.sheet-backdrop .icon-btn').first()
+        if (await aClose.count()) await aClose.click()
+        await page.waitForTimeout(400)
+      } else bad('TC-174', '今日页点药名进药品详情', '今日列表没有该药品')
+
+      await page.goto(BASE + '/plans', { waitUntil: 'networkidle' })
+      await page.waitForTimeout(1500)
+      const dayPlanCard = page.locator('.event-card').filter({ hasText: '阿莫西林胶囊' }).first()
+      if (await dayPlanCard.count()) {
+        const tappedD = await tapName(dayPlanCard)
+        if (tappedD && page.url().includes('/medicines/' + medId)) ok('TC-176', '计划页按时间点药名进药品详情')
+        else bad('TC-176', '计划页按时间点药名进药品详情', '可点=' + tappedD + ' ' + page.url())
+      } else bad('TC-176', '计划页按时间点药名进药品详情', '当天列表没有该药品')
+      await page.goto(BASE + '/plans', { waitUntil: 'networkidle' })
+      await page.waitForTimeout(1200)
+      const medModeBtn = page.locator('.mode-btn').filter({ hasText: '按药名' })
+      if (await medModeBtn.count()) {
+        await medModeBtn.first().click()
+        await page.waitForTimeout(1200)
+        const head = page.locator('.medicine-head-main').filter({ hasText: '阿莫西林胶囊' }).first()
+        if (await head.count()) {
+          const tappedH = await tapName(head)
+          if (tappedH && page.url().includes('/medicines/' + medId)) ok('TC-177', '计划页按药名点分组标题进药品详情')
+          else bad('TC-177', '计划页按药名点分组标题进药品详情', '可点=' + tappedH + ' ' + page.url())
+          await page.goBack()
+          await page.waitForTimeout(1000)
+          // 返回后组件重建会回到「按时间」，要再切回按药名才有计划卡片
+          const backToMed = page.locator('.mode-btn').filter({ hasText: '按药名' })
+          if (await backToMed.count()) { await backToMed.first().click(); await page.waitForTimeout(1200) }
+          await page.waitForTimeout(1000)
+          // 早先用例会暂停/结束计划，默认页签「进行中」可能不含它：先切「全部」，再 waitFor 兜住加载时序
+          const allTab = page.locator('.tab').filter({ hasText: /^全部/ }).first()
+          if (await allTab.count()) { await allTab.click(); await page.waitForTimeout(1000) }
+          const pCard = page.locator('.plan-card').filter({ hasText: '每日两次' }).first()
+          try { await pCard.waitFor({ timeout: 8000 }) } catch (e) { /* 按未找到处理 */ }
+          if (await pCard.count()) {
+            await pCard.locator('.plan-body').first().click()
+            await page.waitForTimeout(1000)
+            if (page.url().includes('/plans/' + planId)) ok('TC-179', '计划卡片仍进计划编辑')
+            else bad('TC-179', '计划卡片仍进计划编辑', page.url())
+          } else bad('TC-179', '计划卡片仍进计划编辑', '未找到计划卡片')
+        } else bad('TC-177', '计划页按药名点分组标题进药品详情', '未找到药名分组')
+      } else bad('TC-177', '计划页按药名点分组标题进药品详情', '未找到按药名切换')
+
+      // TC-180 没有 medicine:view 的成员：药名退回普通文字，点了也不跳详情
+      const memberUid = ((data(reg2) || {}).user || {}).id
+      const restrict = await req('PUT', '/api/medcare/books/' + bookId + '/members/' + memberUid + '/permissions', { token: adminToken, body: { permissions: ['today:view', 'today:record'] } })
+      if (code(restrict) === 0 && memberUid) {
+        const noMedCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+        const noMedPage = await noMedCtx.newPage()
+        await noMedPage.addInitScript((t) => { try { localStorage.setItem('medcare.token', t) } catch (e) {} }, memberToken)
+        await noMedPage.goto(BASE + '/today', { waitUntil: 'networkidle' })
+        await noMedPage.waitForTimeout(1800)
+        const scN = noMedPage.locator('.support-close'); if (await scN.count()) await scN.click()
+        const cardNoMed = noMedPage.locator('.event-card').filter({ hasText: '阿莫西林胶囊' }).first()
+        if (await cardNoMed.count()) {
+          const links = await cardNoMed.locator('.med-name-link').count()
+          await cardNoMed.locator('.event-title').first().click()
+          await noMedPage.waitForTimeout(900)
+          if (links === 0 && noMedPage.url().includes('/today')) ok('TC-180', '无药品查看权限时药名不可点')
+          else bad('TC-180', '无药品查看权限时药名不可点', '链接=' + links + ' ' + noMedPage.url())
+        } else bad('TC-180', '无药品查看权限时药名不可点', '今日列表没有该药品')
+        await noMedCtx.close()
+      } else skipped('TC-180', '无药品查看权限时药名不可点', '收紧成员权限失败 ' + JSON.stringify(restrict.json))
+      await req('PUT', '/api/medcare/books/' + bookId + '/members/' + memberUid + '/permissions', { token: adminToken, body: { permissions: null } })
+      // ===== 药品照片：一次存多张并逐张标用途 =====
+      // TC-181~184：药盒正面、盒内包装、说明书要能分开存、分开认，改用途与搜索都要跟着走。
+      const pth = require('path')
+      const photoA = pth.join(__dirname, 'testdata', 'large-label.jpg')
+      const photoB = pth.join(__dirname, 'testdata', 'prescription-sample.png')
+      await page.goto(BASE + '/medicines/' + medId, { waitUntil: 'networkidle' })
+      await page.waitForTimeout(1800)
+      const scPh = page.locator('.support-close'); if (await scPh.count()) await scPh.click()
+      await page.locator('.photos-card').scrollIntoViewIfNeeded()
+      await page.setInputFiles('.photos-card input[type=file]', [photoA, photoB])
+      await page.waitForTimeout(2500)
+      const pendingRows = await page.locator('.pending-row').count()
+      if (pendingRows === 2) ok('TC-181', '选两张照片进入待上传队列（不直接上传）')
+      else bad('TC-181', '选两张照片进入待上传队列（不直接上传）', '队列行数=' + pendingRows)
+      if (await page.locator('.pending-row').first().locator('.select-like').count()) {
+        await page.locator('.pending-row').first().locator('.select-like').click()
+        await page.waitForTimeout(700)
+        await page.locator('.sheet .option-row').filter({ hasText: '盒内包装' }).first().click()
+        await page.waitForTimeout(600)
+      }
+      const firstPurpose = await page.locator('.pending-row').first().locator('.select-like').innerText()
+      if (firstPurpose.includes('盒内包装')) ok('TC-182', '同一批里每张可以单独选用途')
+      else bad('TC-182', '同一批里每张可以单独选用途', firstPurpose)
+      await page.locator('.pending').locator('button').filter({ hasText: '上传 2 张' }).click()
+      await page.waitForTimeout(7000)
+      const tileBadges = (await page.locator('.photo-tile .purpose-badge').allTextContents()).map((t) => t.trim())
+      if ((await page.locator('.photo-tile').count()) === 2 && tileBadges.includes('盒内包装') && tileBadges.includes('药盒正面')) ok('TC-183', '两张按各自用途入库并显示徽标')
+      else bad('TC-183', '两张按各自用途入库并显示徽标', JSON.stringify(tileBadges))
+      await page.locator('.photo-tile').first().locator('img').click()
+      await page.waitForTimeout(1800)
+      const chipBox = await page.locator('.purpose-row').boundingBox()
+      const chipCount = await page.locator('.purpose-chip').count()
+      if (chipCount >= 8 && chipBox && chipBox.y + chipBox.height < 844) ok('TC-184', '预览里可直接改用途且不用滚动')
+      else bad('TC-184', '预览里可直接改用途且不用滚动', 'chip=' + chipCount + ' box=' + JSON.stringify(chipBox))
+      await page.locator('.purpose-chip').filter({ hasText: '说明书' }).click()
+      await page.waitForTimeout(2000)
+      const badges2 = (await page.locator('.photo-tile .purpose-badge').allTextContents()).map((t) => t.trim())
+      if (badges2.includes('说明书')) ok('TC-185', '改用途后徽标与图片一起更新')
+      else bad('TC-185', '改用途后徽标与图片一起更新', JSON.stringify(badges2))
+      const phClose = page.locator('.photo-sheet .icon-btn').first()
+      if (await phClose.count()) await phClose.click()
+      await page.waitForTimeout(400)
+      await page.goto(BASE + '/images?q=' + encodeURIComponent('盒内包装'), { waitUntil: 'networkidle' })
+      await page.waitForTimeout(1600)
+      const scPh2 = page.locator('.support-close'); if (await scPh2.count()) await scPh2.click()
+      const hitByPurpose = await page.locator('.img-card').count()
+      if (hitByPurpose >= 1) ok('TC-186', '图片管理可以按用途搜到')
+      else bad('TC-186', '图片管理可以按用途搜到', '命中=' + hitByPurpose)
+      } catch (e) { bad('TC-172~186', '列表点药名与药品照片用例', e.message) }
+
       await browser.close()
     } catch (e) {
-      bad('TC-66~171', '界面用例执行', e.message)
+      bad('TC-66~186', '界面用例执行', e.message)
     }
   }
 

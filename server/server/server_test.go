@@ -623,6 +623,7 @@ func TestFnOSListensOnPortAndGatewaySocket(t *testing.T) {
 	}
 	listeners, err := listen(config.Config{
 		Port:          0,
+		Host:          "127.0.0.1",
 		FnOSApp:       true,
 		GatewaySocket: socket,
 		GatewayPrefix: "/app/techfunway-smallgo",

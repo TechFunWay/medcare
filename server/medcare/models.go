@@ -199,6 +199,8 @@ type Medicine struct {
     // LowStockNotifyDisabled 为 true 时，该药品低于阈值或缺货都不发提醒；
     // 存「关闭」而非「开启」，是为了让默认值（false）在 GORM 插入零值时也自然生效。
     LowStockNotifyDisabled bool    `gorm:"not null;default:false" json:"low_stock_notify_disabled"`
+    // Disabled 停用药品：停用后不提示库存、不提示用药计划（数据保留，可随时重新启用）。
+    Disabled              bool    `gorm:"not null;default:false" json:"disabled"`
     ExpiryWarnDays    int        `gorm:"not null;default:30" json:"expiry_warn_days"`
     // UnitPrice 药品参考单价（元 / 库存单位），人工维护或从收费单识别带入，仅作参考。
     UnitPrice          float64    `gorm:"not null;default:0" json:"unit_price"`

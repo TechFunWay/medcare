@@ -52,7 +52,7 @@
         <div v-else class="type-dot" :class="m.category"><AppIcon :name="m.category === 'injection' ? 'pill' : m.category === 'infusion' ? 'location' : 'pill'" :size="18" /></div>
         <div class="med-body">
           <!-- 药品页只看档案，不提示缺货/临期；库存状态统一在「库存」页看。 -->
-          <div class="med-title-row"><b>{{ m.name }}</b><span class="med-tag">{{ categoryLabel(m.category) }}</span><span v-if="(dupNames.get(normName(m.name)) || 0) > 1" class="badge warn" :title="'列表里有 ' + dupNames.get(normName(m.name)) + ' 条同名药品'">重名 {{ dupNames.get(normName(m.name)) }}</span></div>
+          <div class="med-title-row"><b>{{ m.name }}</b><span class="med-tag">{{ categoryLabel(m.category) }}</span><span v-if="m.disabled" class="badge pending">已停用</span><span v-if="(dupNames.get(normName(m.name)) || 0) > 1" class="badge warn" :title="'列表里有 ' + dupNames.get(normName(m.name)) + ' 条同名药品'">重名 {{ dupNames.get(normName(m.name)) }}</span></div>
           <div class="muted small" style="margin-top:2px">{{ m.spec || '未填规格' }} · <span class="med-qty" :class="{ 'debt-qty': Number(m.stock_quantity) < 0 }">{{ qtyText(m.stock_quantity, m.unit) }}</span><span v-if="m.unit_price"> · ¥{{ m.unit_price }}/{{ m.unit }}</span><span v-if="m.active_plan_count"> · {{ m.active_plan_count }} 个计划</span><span v-if="shortDate(m.updated_at)"> · 更新 {{ shortDate(m.updated_at) }}</span></div>
           <div v-if="m.nearest_expiry" class="tiny muted" style="margin-top:2px">最近有效期 {{ m.nearest_expiry }}</div>
         </div>
@@ -145,6 +145,25 @@ const form = reactive({ name: '', category: 'oral', form: '', spec: '', unit: '�
 const categories = [{ value: '', label: '全部' }, { value: 'oral', label: '口服' }, { value: 'injection', label: '注射' }, { value: 'infusion', label: '输液' }, { value: 'topical', label: '外用' }, { value: 'other', label: '其他' }]
 const CATEGORY_LABELS: Record<string, string> = { oral: '口服', injection: '注射', infusion: '输液', topical: '外用', other: '其他' }
 function categoryLabel(c: string) { return CATEGORY_LABELS[c] || '其他' }
+// 筛选条件跟 URL query 同步：进药品详情再按左上角返回时，列表仍按原条件显示（不重新回到「全部」）。
+function restoreFiltersFromRoute() {
+  query.value = typeof route.query.q === 'string' ? route.query.q : ''
+  const c = typeof route.query.category === 'string' ? route.query.category : ''
+  category.value = categories.some((x) => x.value === c) ? c : ''
+  lowOnly.value = route.query.low === '1'
+  const s = typeof route.query.sort === 'string' ? route.query.sort : 'default'
+  sort.value = sortOptions.some((o) => o.value === s) ? (s as MedSort) : 'default'
+}
+function syncFiltersToUrl() {
+  const next: Record<string, any> = { ...route.query }
+  delete next.q; delete next.category; delete next.low; delete next.sort
+  const q = query.value.trim()
+  if (q) next.q = q
+  if (category.value) next.category = category.value
+  if (lowOnly.value) next.low = '1'
+  if (sort.value !== 'default') next.sort = sort.value
+  void router.replace({ path: '/medicines', query: next })
+}
 // 最后更新时间只显示到日，列表里够用；时间放在 meta 行尾部。
 function shortDate(v?: string) {
   const d = String(v || '').slice(0, 10)
@@ -177,6 +196,7 @@ const shownItems = computed(() => {
 })
 async function load() {
   if (!book.currentId) return
+  syncFiltersToUrl()
   loading.value = true
   try { const res = await medicineApi.list(book.currentId, { query: query.value, category: category.value, stock_status: lowOnly.value ? 'low' : '', sort: sort.value === 'name' || sort.value === 'name_desc' ? 'default' : sort.value, pageSize: 100 }); items.value = res.data?.data?.items || []; loadCovers(); void loadStats() }
   catch (e: any) { ui.showToast(e?.response?.data?.message || '读取药品失败', 'error') }
@@ -219,6 +239,7 @@ async function removeMed(m: Medicine) {
   await load()
 }
 onMounted(() => {
+  restoreFiltersFromRoute()
   load()
   // 从处方页「去拍照识别」跳过来时直接打开扫码面板。
   if (route.query.scan === '1' && book.canMedicineCreate) showScan.value = true

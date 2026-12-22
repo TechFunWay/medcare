@@ -105,9 +105,6 @@ func (cfg Config) Validate() error {
 // -rate-limit/-cors-origin/-log-retention-days/-disable-stats），
 // 传错任何一个子进程都会在 flag 解析阶段直接退出。
 func (cfg Config) Args() []string {
-	if cfg.Host == "" {
-		cfg.Host = "0.0.0.0"
-	}
 	if cfg.LogMode == "" {
 		cfg.LogMode = "release"
 	}

@@ -1,42 +1,80 @@
-# 部署文件（latest 自动更新，随发行产物分发）
-# 使用 latest 标签镜像，配合 Watchtower 自动拉取新版本并重启容器，保持始终最新。
+# ============================================================
+# 用药管理（medcare）Docker 部署文件 · 自动跟进最新版（latest + Watchtower）
+# ============================================================
+# 零基础照着做：
+#   1. 先安装 Docker Desktop（Windows / macOS）或 Docker Engine + Compose 插件（Linux）。
+#   2. 打开终端进入本文件所在目录，执行：
+#        docker compose -f docker-compose.latest.yml up -d
+#      它会启动用药管理容器，并启动 Watchtower 定时检查 Docker Hub 上的 latest 镜像。
+#   3. 浏览器打开 http://本机局域网IP:8913 访问用药管理，首次使用按页面提示创建管理员。
+#   4. 看状态：docker compose -f docker-compose.latest.yml ps；看日志：
+#      docker compose -f docker-compose.latest.yml logs -f medcare；停止：
+#      docker compose -f docker-compose.latest.yml down（同级 ./data 不会被删除）。
+#   5. 想稳定锁版本、不自动升级时，请改用 docker-compose.v0.7.0.yml（固定版本部署文件）。
 #
-# 用法：
-#   cd release/<版本>
-#   docker compose -f docker-compose.latest.yml up -d
+# 常见问题：
+#   - 端口被占用：把下方 medcare 的 ports 左侧 8913 改成空闲端口，例如 "18913:8913"。
+#   - 拉镜像失败：确认能访问 Docker Hub 并已 docker login；代理环境给 Docker 配置代理后重启 Docker。
+#   - 自动升级没生效：Watchtower 默认每 24 小时检查一次，刚推送不会马上拉；可看 watchtower 日志。
+#   - 启动后打不开：等 10~30 秒看 docker compose ps 是否 running/healthy，再看容器日志。
+#   - 数据位置：本文件同级 ./data 文件夹，首次 up 自动创建，保存数据库、上传图片和日志。
+#     升级别删；彻底重装先 down 再手动删除 ./data（down -v 不会删这个绑定目录）。
+#   - 旧版命名卷 medcare-data（实际名称常带项目前缀，如 medcare_medcare-data）：本版不自动读取，
+#     旧卷仍保留；需要旧数据请先按 README 的 Docker 章节「从旧命名卷迁移」复制到 ./data。
 #
-# 镜像说明：
-#   - latest 模式需要镜像可从仓库拉取；本地构建的 latest 镜像不会自动更新，
-#     需先将 techfunways/medcare:latest 推送到镜像仓库
-#
-# Watchtower 默认每 24 小时（86400 秒）检查一次更新，仅监控 techfunway-medcare 容器，
-# 更新后自动清理旧镜像。调整检查频率请修改 watchtower 的 --interval 参数（单位：秒）。
+# 说明：配置项后面的 # 是给人看的注释，不影响运行。
+# ============================================================
 services:
   techfunway-medcare:
-    image: techfunways/medcare:latest
+    # 服务名，仅在本 Compose 项目内部使用；改成别的名称时日志/重启命令也要同步改。
+    # 这里固定叫 techfunway-medcare，方便下面 Watchtower 的监控参数对应。
+    image: techfunways/medcare:latest # 用药管理最新正式镜像；Watchtower 会自动拉取这个标签的新版本并重启本容器。
+    # 容器名，供 docker logs 与 Watchtower 识别；同一台机器不要重复创建同名容器。
     container_name: techfunway-medcare
+    # 端口映射：左侧宿主机端口，右侧容器内端口；默认对外提供 8913。
     ports:
-      - "8913:8913"
+      - "8913:8913" # 左侧 8913 被占用时改成其他空闲端口，右侧保持 8913 不变。
+    # 数据目录：默认同级相对绑定 ./data，首次 up 自动创建，用户可以直接看到和备份。
     volumes:
-      - medcare-data:/app/data
+      # ./data 保存数据库、上传图片与日志；升级别删，彻底清空重装先 down 再手动删除 ./data。
+      # down -v 不会删除绑定目录；不要改回命名卷，否则旧命名卷数据不会自动出现，也看不到数据文件。
+      - ./data:/app/data # 宿主机当前目录下的 data 文件夹 对应 容器内 /app/data。
+    # 环境变量：每项都是 键=值；下面开启的是常用默认项，其余是注释掉的可选项。
     environment:
+      # 时区：业务统一按北京时间；改错会让日志与界面时间不对。
       - TZ=Asia/Shanghai
+      # 日志模式：release 为正常正式运行；debug 为排错时输出更多日志。默认 release，平时不改。
       - ENV=release
+      # 容器内数据目录，必须和上面 volumes 右边 /app/data 完全一致；改错会读不到数据。
       - DATA_DIR=/app/data
-    command: ["-data-dir", "/app/data", "-web-dir", "./static/dist", "-device-type", "docker"]
+      # 可选：容器内监听端口，默认 8913（Dockerfile 已设置）；要改就去掉行首 #，并同步改 ports 左右两边。
+      # - PORT=8913
+      # 可选：公开接口每分钟限流次数，默认 20；0 表示不限流。对外网开放时不要设 0，避免被刷。
+      # - RATE_LIMIT=20
+      # 可选：允许跨站访问的来源，默认 * 表示全部；只允许自己的域名时改成 https://你的域名。
+      # - CORS_ORIGIN=*
+      # 可选：日志保留天数，默认 30 天；0 永久保留。设太小会快速清旧日志，设 0 占更多磁盘。
+      # - LOG_RETENTION_DAYS=30
+      # 可选：监听地址，留空默认只绑本机回环与容器内局域网 IPv4（不监听 IPv6 全地址）；
+      # 要公网可达（全部 IPv4+IPv6，有暴露风险）才改成 0.0.0.0。
+      # - HOST=0.0.0.0
+    # 启动参数：-data-dir 是容器内数据目录，-web-dir 是镜像内前端目录，-device-type 只用于匿名统计平台分布。
+    command: ["-data-dir", "/app/data", "-web-dir", "./static/dist", "-device-type", "docker"] # 前端位于镜像内 ./static/dist，已带好，不用改。
+    # 重启策略：unless-stopped 表示容器异常退出或机器重启后自动拉起，除非你手动 stop/down。
+    # 改成 no 每次要手动启动；改成 always 手动停后机器重启也会拉起。默认保持 unless-stopped。
     restart: unless-stopped
 
+  # Watchtower 服务：定时检查并更新上面的用药管理容器，不需要它时整段删除。
   watchtower:
-    # 镜像用 nickfedor/watchtower 而不是 containrrr/watchtower：后者已停止维护，
-    # 最后的镜像停在 2023-11（Docker API 1.25），在 Docker 24+ 上会一直报
-    # 「client version 1.25 is too old. Minimum supported API version is 1.40」
-    # 并无限重启（2026-12-02 实测）。nickfedor 是原项目的活跃分支，已适配新 API。
-    image: nickfedor/watchtower:latest
+    # 用社区仍在维护的 nickfedor/watchtower 分支；旧的 containrrr/watchtower 在 Docker 24+ 可能报 API 版本过旧。
+    image: nickfedor/watchtower:latest # Watchtower 镜像；拉 latest 即可，不需要固定小版本。
+    # 容器名，方便 docker logs 查它的更新日志；同一台机器不能重复。
     container_name: techfunway-medcare-watchtower
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-    command: --interval 86400 --cleanup techfunway-medcare
+      # 挂载 Docker 的 socket：Watchtower 需要它来查看并重启被监控的容器。
+      # 只读方式不适用于更新；仅本机可信环境使用，不要给不可信的人访问。
+      - /var/run/docker.sock:/var/run/docker.sock # 让 Watchtower 能操作 Docker；删掉这段它就不能自动升级了。
+    # 启动参数：--interval 是检查间隔（秒，86400=24 小时）；--cleanup 是更新后清理旧镜像；最后是只监控 techfunway-medcare 容器。
+    command: --interval 86400 --cleanup techfunway-medcare # 想更频繁可改小 86400；不加 --cleanup 会留旧镜像占磁盘。
+    # 重启策略同主服务；不想自动升级时把整段 watchtower 删掉即可。
     restart: unless-stopped
-
-volumes:
-  medcare-data:
