@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-    <div v-if="open" class="sheet-backdrop" @click.self="close">
+    <div v-if="open" class="sheet-backdrop">
       <section class="sheet" role="dialog" aria-modal="true" :aria-label="isStock ? 'AI 识别入库' : 'AI 识别添加药品'">
         <div class="sheet-grab" />
         <div class="sheet-head">

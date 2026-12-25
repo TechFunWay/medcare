@@ -287,6 +287,8 @@ export const medicineApi = {
   relations: (bookId: number, id: number) => request.get(`/api/medcare/books/${bookId}/medicines/${id}/relations`),
   convertUnit: (bookId: number, id: number, data: { unit: string; factor: number }) => request.put(`/api/medcare/books/${bookId}/medicines/${id}/unit`, data),
   setDisabled: (bookId: number, id: number, disabled: boolean) => request.post(`/api/medcare/books/${bookId}/medicines/${id}/${disabled ? 'disable' : 'enable'}`),
+  // 批量停用 / 启用：一次最多 200 种，已是目标状态的条目跳过（changed 返回实际变更数）。
+  batchDisabled: (bookId: number, ids: number[], disabled: boolean) => request.post(`/api/medcare/books/${bookId}/medicines/batch-disabled`, { ids, disabled }),
   stockAdjust: (bookId: number, id: number, data: any) => request.post(`/api/medcare/books/${bookId}/medicines/${id}/stock-adjust`, data),
   stocktake: (bookId: number, id: number, data: any) => request.post(`/api/medcare/books/${bookId}/medicines/${id}/stocktake`, data),
   movements: (bookId: number, id: number, params: any = {}) => request.get(`/api/medcare/books/${bookId}/medicines/${id}/stock-movements`, { params }),

@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <Transition name="modal">
-      <div v-if="ui.confirmState" class="modal-backdrop" @click.self="ui.resolveConfirm(false)">
+      <div v-if="ui.confirmState" class="modal-backdrop">
         <section class="modal" role="dialog" aria-modal="true">
           <h3>{{ ui.confirmState.title }}</h3>
           <p>{{ ui.confirmState.message }}</p>

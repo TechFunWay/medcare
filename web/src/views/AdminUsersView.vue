@@ -42,7 +42,7 @@
     <button v-if="hasMore" class="btn btn-outline btn-block" style="margin-top:10px" :disabled="loading" @click="load(false)">{{ loading ? '加载中…' : '加载更多' }}</button>
 
     <Teleport to="body">
-      <div v-if="showCreate" class="sheet-backdrop" @click.self="closeCreate">
+      <div v-if="showCreate" class="sheet-backdrop">
         <section class="sheet" role="dialog" aria-modal="true">
           <div class="sheet-grab" />
           <div class="sheet-head"><h2>添加用户</h2><button class="icon-btn" aria-label="关闭" @click="closeCreate"><AppIcon name="close" /></button></div>
@@ -60,7 +60,7 @@
           </form>
         </section>
       </div>
-      <div v-if="current" class="sheet-backdrop" @click.self="closeSheet">
+      <div v-if="current" class="sheet-backdrop">
         <section class="sheet" role="dialog" aria-modal="true">
           <div class="sheet-grab" />
           <div class="sheet-head"><h2>{{ current.username }}</h2><button class="icon-btn" aria-label="关闭" @click="closeSheet"><AppIcon name="close" /></button></div>

@@ -332,7 +332,7 @@ func handleStatsStock(db *gorm.DB) gin.HandlerFunc {
         }
         rows := make([]row, 0, len(medicines))
         for _, m := range medicines {
-            rows = append(rows, row{ID: m.ID, Name: m.Name, StockQuantity: m.StockQuantity, Unit: m.Unit, LowStock: m.LowStockThreshold > 0 && m.StockQuantity <= m.LowStockThreshold, NearestExpiry: nearest[m.ID]})
+            rows = append(rows, row{ID: m.ID, Name: m.Name, StockQuantity: m.StockQuantity, Unit: m.Unit, LowStock: !m.Disabled && m.LowStockThreshold > 0 && m.StockQuantity <= m.LowStockThreshold, NearestExpiry: nearest[m.ID]})
         }
         response.Success(c, rows)
     }

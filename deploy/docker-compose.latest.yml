@@ -10,7 +10,7 @@
 #   4. 看状态：docker compose -f docker-compose.latest.yml ps；看日志：
 #      docker compose -f docker-compose.latest.yml logs -f medcare；停止：
 #      docker compose -f docker-compose.latest.yml down（同级 ./data 不会被删除）。
-#   5. 想稳定锁版本、不自动升级时，请改用 docker-compose.v0.7.0.yml（固定版本部署文件）。
+#   5. 想稳定锁版本、不自动升级时，请改用 docker-compose.v0.8.0.yml（固定版本部署文件）。
 #
 # 常见问题：
 #   - 端口被占用：把下方 medcare 的 ports 左侧 8913 改成空闲端口，例如 "18913:8913"。

@@ -116,7 +116,7 @@
     </template>
 
     <Teleport to="body">
-      <div v-if="showStockIn" class="sheet-backdrop" @click.self="showStockIn=false">
+      <div v-if="showStockIn" class="sheet-backdrop">
         <section class="sheet"><div class="sheet-grab" /><div class="sheet-head"><h2>药品入库</h2><button class="icon-btn" @click="showStockIn=false"><AppIcon name="close" /></button></div>
           <form class="sheet-body" @submit.prevent="stockIn">
             <StockInFields :model-value="stockInForm" :unit="medicine?.unit || ''" @update:model-value="(v) => Object.assign(stockInForm, v)" />
@@ -124,7 +124,7 @@
           </form>
         </section>
       </div>
-      <div v-if="showUnitConvert" class="sheet-backdrop" @click.self="showUnitConvert=false">
+      <div v-if="showUnitConvert" class="sheet-backdrop">
         <section class="sheet"><div class="sheet-grab" /><div class="sheet-head"><h2>修改库存单位</h2><button class="icon-btn" @click="showUnitConvert=false"><AppIcon name="close" /></button></div>
           <div class="sheet-body">
             <p class="small" style="line-height:1.7;margin-bottom:10px">
@@ -142,7 +142,7 @@
           </div>
         </section>
       </div>
-      <div v-if="showStockOut" class="sheet-backdrop" @click.self="showStockOut=false">
+      <div v-if="showStockOut" class="sheet-backdrop">
         <section class="sheet"><div class="sheet-grab" /><div class="sheet-head"><h2>药品出库</h2><button class="icon-btn" @click="showStockOut=false"><AppIcon name="close" /></button></div>
           <form class="sheet-body" @submit.prevent="stockOut">
             <p class="tiny muted" style="margin:-2px 0 10px">当前库存 {{ medicine?.stock_quantity }} {{ medicine?.unit }}；出库按先进先出扣批次，数量不能超过库存。</p>
@@ -151,7 +151,7 @@
           </form>
         </section>
       </div>
-      <div v-if="showTransfer" class="sheet-backdrop" @click.self="showTransfer=false">
+      <div v-if="showTransfer" class="sheet-backdrop">
         <section class="sheet"><div class="sheet-grab" /><div class="sheet-head"><h2>转移到其它用药本</h2><button class="icon-btn" @click="showTransfer=false"><AppIcon name="close" /></button></div>
           <div class="sheet-body">
             <p class="small muted" style="line-height:1.7;margin-bottom:10px">会把该药品连同它的批次、库存流水、用药计划和用药记录一起转到目标用药本；原用药本里不再保留。</p>
@@ -161,7 +161,7 @@
         </section>
       </div>
       <StockInEditSheet :open="showEditBatch" :batch="editBatch" :unit="medicine?.unit || ''" :medicines="editMedicines" @close="showEditBatch=false" @saved="onBatchSaved" />
-      <div v-if="showStocktake" class="sheet-backdrop" @click.self="showStocktake=false">
+      <div v-if="showStocktake" class="sheet-backdrop">
         <section class="sheet"><div class="sheet-grab" /><div class="sheet-head"><h2>盘点库存</h2><button class="icon-btn" @click="showStocktake=false"><AppIcon name="close" /></button></div>
           <form class="sheet-body" @submit.prevent="stocktake">
             <StocktakeFields :model-value="stocktakeForm" :unit="medicine?.unit || ''" @update:model-value="(v) => Object.assign(stocktakeForm, v)" />
@@ -170,7 +170,7 @@
         </section>
       </div>
       <!-- 调整某一批的库存余量；挂着剂量更正欠账的批次会先被后端拒绝，再原地展开确认勾选（禁原生弹窗） -->
-      <div v-if="showBatchAdjust" class="sheet-backdrop" @click.self="showBatchAdjust=false">
+      <div v-if="showBatchAdjust" class="sheet-backdrop">
         <section class="sheet" role="dialog" aria-modal="true">
           <div class="sheet-grab" />
           <div class="sheet-head"><div><div class="eyebrow">批次</div><h2>调整这批库存</h2></div><button class="icon-btn" aria-label="关闭" @click="showBatchAdjust=false"><AppIcon name="close" /></button></div>
@@ -259,10 +259,10 @@ const stockInForm = reactive<StockInDraft>(emptyStockInDraft())
 const stockOutForm = reactive<StockOutDraft>(emptyStockOutDraft())
 const showUnitConvert = ref(false)
 const unitFactor = ref(1)
-const isLowStock = computed(() => medicine.value?.stock_status === 'low' || medicine.value?.stock_status === 'out')
+const isLowStock = computed(() => !medicine.value?.disabled && (medicine.value?.stock_status === 'low' || medicine.value?.stock_status === 'out'))
 const stockQtyClass = computed(() => isLowStock.value ? 'stock-qty-low' : 'stock-qty-ok')
-const stockBadge = computed(() => isLowStock.value || medicine.value?.stock_status === 'expired' ? 'missed' : medicine.value?.stock_status === 'expiring' ? 'warn' : 'done')
-const stockLabel = computed(() => medicine.value?.stock_status === 'out' ? '缺货' : medicine.value?.stock_status === 'low' ? '库存不足' : medicine.value?.stock_status === 'expired' ? '已过期' : medicine.value?.stock_status === 'expiring' ? '临期' : '正常')
+const stockBadge = computed(() => medicine.value?.disabled ? 'pending' : isLowStock.value || medicine.value?.stock_status === 'expired' ? 'missed' : medicine.value?.stock_status === 'expiring' ? 'warn' : 'done')
+const stockLabel = computed(() => medicine.value?.disabled ? '已停用' : medicine.value?.stock_status === 'out' ? '缺货' : medicine.value?.stock_status === 'low' ? '库存不足' : medicine.value?.stock_status === 'expired' ? '已过期' : medicine.value?.stock_status === 'expiring' ? '临期' : '正常')
 // 进度条必须落在 0–100：库存为负（剂量更正欠账）时不能算出负百分比，否则 CSS 宽度非法、进度条反而画满。
 const stockPercent = computed(() => {
   const m = medicine.value

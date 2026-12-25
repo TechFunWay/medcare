@@ -4,7 +4,7 @@
     <AppIcon name="calendar" :size="16" />
   </button>
   <Teleport to="body">
-    <div v-if="open" class="sheet-backdrop" @click.self="open = false">
+    <div v-if="open" class="sheet-backdrop">
       <section class="sheet" role="dialog" aria-modal="true" aria-label="选择日期">
         <div class="sheet-grab" />
         <div class="sheet-head">

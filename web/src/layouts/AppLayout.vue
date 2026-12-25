@@ -84,7 +84,7 @@
     <button v-if="showFab" class="fab" aria-label="快捷新建" @click="showActions = true"><AppIcon name="plus" :size="26" /></button>
 
     <Teleport to="body">
-      <div v-if="showBooks" class="sheet-backdrop" @click.self="showBooks = false">
+      <div v-if="showBooks" class="sheet-backdrop">
         <section class="sheet" role="dialog" aria-modal="true">
           <div class="sheet-grab" />
           <div class="sheet-head">
@@ -106,7 +106,7 @@
         </section>
       </div>
 
-      <div v-if="showActions" class="sheet-backdrop" @click.self="showActions = false">
+      <div v-if="showActions" class="sheet-backdrop">
         <section class="sheet" role="dialog" aria-modal="true">
           <div class="sheet-grab" />
           <div class="sheet-head"><h2>{{ canCreate ? '新建' : '新建用药本' }}</h2><button class="icon-btn" aria-label="关闭" @click="showActions = false"><AppIcon name="close" /></button></div>

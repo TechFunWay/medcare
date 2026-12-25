@@ -34,9 +34,24 @@
         <button class="chip" :class="{ active: lowOnly }" @click="lowOnly = !lowOnly">低库存</button>
       </div>
     </FilterPanel>
-    <div class="sort-bar">
-      <div class="sort-bar-left"><span class="tiny muted">共 {{ stats.total }} 种 · 排序</span></div>
+    <!-- 列表工具栏：常态是统计+排序；批量模式换成全选与启停操作（批量操作属于工具栏，不放页头/筛选区） -->
+    <div v-if="!batchMode" class="sort-bar">
+      <div class="sort-bar-left">
+        <span class="tiny muted">共 {{ stats.total }} 种 · 排序</span>
+        <button v-if="book.canMedicineEdit && items.length" type="button" class="btn btn-ghost btn-xs" @click="enterBatch">批量</button>
+      </div>
       <div class="sort-select"><SheetSelect v-model="sort" placeholder="排序" :options="sortOptions" @update:model-value="load()" /></div>
+    </div>
+    <div v-else class="sort-bar">
+      <div class="sort-bar-left">
+        <button type="button" class="btn btn-ghost btn-xs" @click="toggleAll">{{ allSelected ? '取消全选' : '全选' }}</button>
+        <span class="tiny muted">已选 {{ selected.length }} 项</span>
+      </div>
+      <div class="batch-actions">
+        <button type="button" class="btn btn-outline btn-xs" :disabled="!selected.length || batchBusy" @click="applyBatch(false)">启用</button>
+        <button type="button" class="btn btn-outline btn-xs danger-text" :disabled="!selected.length || batchBusy" @click="applyBatch(true)">{{ batchBusy ? '提交中…' : '停用' }}</button>
+        <button type="button" class="btn btn-ghost btn-xs" @click="exitBatch">完成</button>
+      </div>
     </div>
     <div v-if="loading" class="card muted">加载中…</div>
     <div v-else-if="!items.length" class="empty card">
@@ -46,25 +61,27 @@
       <button v-if="book.canMedicineCreate" class="btn btn-primary" style="margin-top:12px" @click="showAdd = true">添加药品</button>
     </div>
     <div v-else class="list">
-      <article v-for="(m, i) in shownItems" :key="m.id" class="card med-card" @click="router.push('/medicines/' + m.id)">
-        <span class="row-index">{{ i + 1 }}</span>
+      <article v-for="(m, i) in shownItems" :key="m.id" class="card med-card" :class="{ 'med-picked': batchMode && selectedSet.has(m.id) }" @click="batchMode ? toggleOne(m.id) : router.push('/medicines/' + m.id)">
+        <div v-if="batchMode" class="med-check" :class="{ on: selectedSet.has(m.id) }" aria-hidden="true"><AppIcon name="check" :size="14" /></div>
+        <span v-else class="row-index">{{ i + 1 }}</span>
         <div v-if="m.cover_image_id && coverThumbs[m.id]" class="med-cover"><img :src="coverThumbs[m.id]" :alt="m.name" loading="lazy" /></div>
         <div v-else class="type-dot" :class="m.category"><AppIcon :name="m.category === 'injection' ? 'pill' : m.category === 'infusion' ? 'location' : 'pill'" :size="18" /></div>
         <div class="med-body">
-          <!-- 药品页只看档案，不提示缺货/临期；库存状态统一在「库存」页看。 -->
+          <!-- 药品页只看档案，不提示缺货/临期徽标；库存状态统一在「库存」页看。
+               有计划时补一段「每日用量 · 约够 N 天」（2026-12-24 用户要求），方便看出该不该补货，不另起徽标。 -->
           <div class="med-title-row"><b>{{ m.name }}</b><span class="med-tag">{{ categoryLabel(m.category) }}</span><span v-if="m.disabled" class="badge pending">已停用</span><span v-if="(dupNames.get(normName(m.name)) || 0) > 1" class="badge warn" :title="'列表里有 ' + dupNames.get(normName(m.name)) + ' 条同名药品'">重名 {{ dupNames.get(normName(m.name)) }}</span></div>
-          <div class="muted small" style="margin-top:2px">{{ m.spec || '未填规格' }} · <span class="med-qty" :class="{ 'debt-qty': Number(m.stock_quantity) < 0 }">{{ qtyText(m.stock_quantity, m.unit) }}</span><span v-if="m.unit_price"> · ¥{{ m.unit_price }}/{{ m.unit }}</span><span v-if="m.active_plan_count"> · {{ m.active_plan_count }} 个计划</span><span v-if="shortDate(m.updated_at)"> · 更新 {{ shortDate(m.updated_at) }}</span></div>
+          <div class="muted small" style="margin-top:2px">{{ m.spec || '未填规格' }} · <span class="med-qty" :class="{ 'debt-qty': Number(m.stock_quantity) < 0 }">{{ qtyText(m.stock_quantity, m.unit) }}</span><span v-if="m.unit_price"> · ¥{{ m.unit_price }}/{{ m.unit }}</span><span v-if="m.active_plan_count"> · {{ m.active_plan_count }} 个计划<span v-if="!m.disabled && Number(m.daily_use) > 0" :title="supplyTitle(m)"> · <b class="meta-strong">每日 {{ formatUse(m.daily_use) }} {{ m.unit }}</b> <span class="supply-days" :class="{ low: supplyIsLow(m) }">{{ supplyLabel(m) }}</span></span></span><span v-if="shortDate(m.updated_at)"> · 更新 {{ shortDate(m.updated_at) }}</span></div>
           <div v-if="m.nearest_expiry" class="tiny muted" style="margin-top:2px">最近有效期 {{ m.nearest_expiry }}</div>
         </div>
-        <button v-if="book.canMedicineDelete" class="icon-btn med-del" aria-label="删除药品" title="删除药品" @click.stop="removeMed(m)"><AppIcon name="trash" :size="17" /></button>
-        <AppIcon name="chevron" :size="18" class="med-chevron" />
+        <button v-if="!batchMode && book.canMedicineDelete" class="icon-btn med-del" aria-label="删除药品" title="删除药品" @click.stop="removeMed(m)"><AppIcon name="trash" :size="17" /></button>
+        <AppIcon v-if="!batchMode" name="chevron" :size="18" class="med-chevron" />
       </article>
     </div>
 
     <MedicineScanSheet :open="showScan" :book-id="book.currentId || 0" :medicines="items" @close="showScan = false" @imported="onScanned" />
 
     <Teleport to="body">
-      <div v-if="showAdd" class="sheet-backdrop" @click.self="showAdd = false">
+      <div v-if="showAdd" class="sheet-backdrop">
         <section class="sheet" role="dialog" aria-modal="true">
           <div class="sheet-grab" />
           <div class="sheet-head"><h2>添加药品</h2><button class="icon-btn" aria-label="关闭" @click="showAdd=false"><AppIcon name="close" /></button></div>
@@ -105,7 +122,7 @@ import { logOnly } from '../utils/errors'
 import { useUIStore } from '../stores/ui'
 import { useScanStore } from '../stores/scan'
 import { loadThumb } from '../utils/image'
-import { qtyText } from '../utils/stock'
+import { qtyText, formatUse, supplyLabel, supplyTitle, supplyIsLow } from '../utils/stock'
 import { tryDeleteMedicine } from '../utils/medicine'
 import { formOptions, specOptions, unitOptions } from '../utils/medicineMeta'
 const router = useRouter()
@@ -231,6 +248,40 @@ const dupNames = computed(() => {
   }
   return map
 })
+// 批量停用 / 启用：勾选当前列表项，一次提交（后端单事务、已是目标状态的自动跳过）。
+const batchMode = ref(false)
+const selected = ref<number[]>([])
+const batchBusy = ref(false)
+const selectedSet = computed(() => new Set(selected.value))
+const allSelected = computed(() => shownItems.value.length > 0 && shownItems.value.every((m) => selectedSet.value.has(m.id)))
+function enterBatch() { batchMode.value = true }
+function exitBatch() { batchMode.value = false; selected.value = [] }
+function toggleOne(id: number) {
+  const i = selected.value.indexOf(id)
+  if (i >= 0) selected.value.splice(i, 1); else selected.value.push(id)
+}
+function toggleAll() { selected.value = allSelected.value ? [] : shownItems.value.map((m) => m.id) }
+async function applyBatch(disabled: boolean) {
+  if (!selected.value.length || !book.currentId || batchBusy.value) return
+  if (disabled) {
+    const yes = await ui.confirm({
+      title: '停止用药 ' + selected.value.length + ' 种？',
+      message: '停用后不再提示库存与用药计划；药品资料、批次、流水与计划都会保留，随时可以重新启用。',
+      confirmText: '停止用药',
+      danger: true,
+    })
+    if (!yes) return
+  }
+  batchBusy.value = true
+  try {
+    const res = await medicineApi.batchDisabled(book.currentId, selected.value, disabled)
+    const changed = Number(res.data?.data?.changed || 0)
+    ui.showToast(changed ? (disabled ? '已停止用药 ' + changed + ' 种' : '已启用 ' + changed + ' 种') : '所选药品已是该状态')
+    exitBatch()
+    await load()
+  } catch (e: any) { ui.showToast(e?.response?.data?.message || '批量操作失败', 'error') }
+  finally { batchBusy.value = false }
+}
 // 删除（归档）药品：先查绑定关系（计划 / 库存 / 出入库），有绑定就不让删，只说明原因。
 async function removeMed(m: Medicine) {
   const done = await tryDeleteMedicine(ui, book.currentId!, m)
@@ -245,6 +296,11 @@ onMounted(() => {
   if (route.query.scan === '1' && book.canMedicineCreate) showScan.value = true
 })
 watch(() => book.currentId, load)
+watch(shownItems, () => {
+  // 筛选/刷新后清掉已不在当前列表里的勾选，避免把看不到的药一起提交。
+  const ids = new Set(shownItems.value.map((m) => m.id))
+  selected.value = selected.value.filter((id) => ids.has(id))
+})
 </script>
 
 <style scoped>
@@ -257,6 +313,13 @@ watch(() => book.currentId, load)
 .head-actions { display: flex; gap: 8px; flex: 0 0 auto; align-items: center; }
 .sort-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 8px; }
 .sort-bar-left { display: inline-flex; align-items: center; gap: 6px; color: var(--mc-text-muted); flex: 1 1 auto; min-width: 0; }
+.batch-actions { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.meta-strong { color: var(--mc-text); font-weight: 700; }
+.supply-days { padding: 1px 7px; border-radius: 999px; background: var(--mc-primary-soft); color: var(--mc-primary-strong); font-weight: 700; white-space: nowrap; }
+.supply-days.low { background: var(--mc-danger-soft, #fbe3e0); color: var(--mc-danger); }
+.med-check { width: 22px; height: 22px; border-radius: 7px; border: 1.5px solid var(--mc-border); flex: 0 0 auto; display: flex; align-items: center; justify-content: center; color: transparent; }
+.med-check.on { background: var(--mc-primary); border-color: var(--mc-primary); color: #fff; }
+.med-card.med-picked { border-color: var(--mc-primary); background: var(--mc-primary-soft); }
 .sort-select { flex: 0 0 150px; max-width: 150px; }
 .sort-select :deep(.select-like) { min-height: 36px; height: 36px; font-size: 13px; }
 /* 分类统计做成一行小卡：宽度与底部导航一致、高度收到 44 左右，不抢页面视觉重心。 */
@@ -281,7 +344,8 @@ watch(() => book.currentId, load)
 .med-body { flex: 1; min-width: 0; }
 .dot-sep { margin: 0 5px; color: var(--mc-text-muted); }
 .med-tag { display: inline-block; padding: 1px 6px; margin-right: 6px; border-radius: 999px; background: var(--mc-surface-2); color: var(--mc-text-muted); font-size: 11px; font-weight: 650; }
-.med-qty { color: var(--mc-text-muted); font-weight: 600; }
+.med-qty { color: var(--mc-text); font-weight: 700; }
+.med-qty.debt-qty { color: var(--mc-danger); }
 .med-title-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-width: 0; }
 .med-title-row b { font-size: 14.5px; overflow-wrap: anywhere; }
 .med-chevron { flex: 0 0 auto; }

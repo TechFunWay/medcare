@@ -124,6 +124,14 @@ const (
 // applyStockStatusFilter 按库存状态追加 SQL 条件；未知或空状态不加条件。
 func applyStockStatusFilter(q *gorm.DB, status, today string) *gorm.DB {
     switch status {
+    case "out", "low", "expired", "expiring", "ok":
+        // 停用的药品不再提示库存状态（缺货 / 低库存 / 临期 / 过期），
+        // 任何库存状态筛选都不应把它们筛出来。
+        q = q.Where("disabled = ?", false)
+    default:
+        return q
+    }
+    switch status {
     case "out":
         return q.Where("stock_quantity <= 0")
     case "low":

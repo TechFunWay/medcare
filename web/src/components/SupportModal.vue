@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-    <div v-if="support.show" class="support-backdrop" @click.self="support.dismiss()">
+    <div v-if="support.show" class="support-backdrop">
       <section class="support-card" role="dialog" aria-modal="true" aria-label="支持作者">
         <button class="icon-btn support-close" aria-label="关闭" @click="support.dismiss()"><AppIcon name="close" :size="18" /></button>
         <div class="support-icon"><AppIcon name="heart" :size="20" /></div>
@@ -20,7 +20,7 @@
     </div>
 
     <!-- 收款码放大层：展示微信支付完整画面，手机可长按保存 -->
-    <div v-if="qrZoom" class="support-backdrop support-backdrop-top" @click.self="qrZoom = false">
+    <div v-if="qrZoom" class="support-backdrop support-backdrop-top">
       <section class="support-zoom" role="dialog" aria-modal="true" aria-label="微信赞赏码">
         <button class="icon-btn support-close" aria-label="关闭" @click="qrZoom = false"><AppIcon name="close" :size="18" /></button>
         <img :src="donateQr" alt="微信赞赏码" />
@@ -28,7 +28,7 @@
       </section>
     </div>
 
-    <div v-if="amountOpen" class="support-backdrop support-backdrop-top" @click.self="closeAmount">
+    <div v-if="amountOpen" class="support-backdrop support-backdrop-top">
       <section class="support-card support-amount" role="dialog" aria-modal="true" aria-label="赞赏金额">
         <div class="sheet-head"><h2>赞赏金额</h2><button class="icon-btn" aria-label="关闭" @click="closeAmount"><AppIcon name="close" :size="18" /></button></div>
         <div class="field"><label>金额（元）</label><input v-model.number="amount" type="number" min="0" step="1" class="input" placeholder="例如：6" /></div>

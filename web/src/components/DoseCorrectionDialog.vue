@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-    <div v-if="open" class="sheet-backdrop dose-mask" @click.self="onCancel">
+    <div v-if="open" class="sheet-backdrop dose-mask">
       <section class="dose-sheet" role="dialog" aria-modal="true" :aria-label="titleText" tabindex="-1" ref="sheetEl">
         <h3 class="dose-h">{{ titleText }}</h3>
         <p class="dose-lead">{{ leadText }}</p>
@@ -74,6 +74,7 @@
         </div>
 
         <div class="dose-actions">
+          <button type="button" class="btn btn-ghost" :disabled="busy" @click="onCancel">取消</button>
           <button type="button" class="btn btn-outline" :disabled="busy" @click="onKeepFuture">只改未来</button>
           <button type="button" class="btn btn-primary" :disabled="busy || !canCorrect" @click="onCorrect">{{ saving ? '提交中…' : '更正历史出库' }}</button>
         </div>
@@ -208,7 +209,8 @@ watch(() => props.open, (open) => {
 })
 
 function onCancel() {
-  // 遮罩 / Esc 都算「取消整个操作」：保存流程直接中止，不发任何写请求。
+  // 「取消」按钮 / Esc 都算「取消整个操作」：保存流程直接中止，不发任何写请求。
+  // 点遮罩不再关闭——拖动选字鼠标移出弹窗会误触（2026-12-24 用户定调）。
   // 只在真正提交时锁住；重算影响的过程中也要能让用户退出。
   if (props.saving) return
   emit('close')

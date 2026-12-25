@@ -3,7 +3,7 @@
 把每一次吃药、打针、输液都记清楚，家人可以一起管。
 
 面向用药人与监护人的协作式用药本：药品库存、用药计划、到点提醒、打卡记录、处方识别与依从性统计。
-当前版本 **v0.7.0**，已在飞牛 NAS 真机安装并完成通知渠道、处方识别与剂量更正的联调。
+当前版本 **v0.8.0**，已在飞牛 NAS 真机安装并完成通知渠道、处方识别与剂量更正的联调。
 
 ## 它解决什么问题
 
@@ -27,8 +27,8 @@
 | 默认端口 | 8913 |
 | 技术栈 | smallgo 框架实例 + Go/Gin/GORM/SQLite + Vue 3/TypeScript/Vite |
 | 前端 | 全新设计系统（5 套配色 × 亮暗），不复用 smallgo 主题 |
-| 当前版本 | v0.7.0 |
-| 真机 | 飞牛 NAS（x86 与 ARM 两台），v0.1.0 起连续升级验证到 v0.7.0 |
+| 当前版本 | v0.8.0 |
+| 真机 | 飞牛 NAS（x86 与 ARM 两台），v0.1.0 起连续升级验证到 v0.8.0 |
 
 ## 功能一览
 
@@ -260,7 +260,7 @@
 ### 5. 方式四：Docker（推荐 NAS / 服务器）
 
 1. **先装 Docker**：Windows / macOS 装 [Docker Desktop](https://www.docker.com/products/docker-desktop/)，Linux 用 `curl -fsSL https://get.docker.com | sh`。装完等托盘图标变绿，或 `docker info` 能正常输出再继续。
-2. **推荐用 compose**：发行目录里带了两份 compose——`docker-compose.v0.7.0.yml` 固定本版本，`docker-compose.latest.yml` 自动跟随 latest。进入该目录 `docker compose -f docker-compose.v0.7.0.yml up -d` 即可；下面这份是等价内容，放进一个空目录也行：
+2. **推荐用 compose**：发行目录里带了两份 compose——`docker-compose.v0.8.0.yml` 固定本版本，`docker-compose.latest.yml` 自动跟随 latest。进入该目录 `docker compose -f docker-compose.v0.8.0.yml up -d` 即可；下面这份是等价内容，放进一个空目录也行：
 
    ```yaml
    services:
@@ -290,7 +290,7 @@
    >
    > **数据在哪**：默认是 compose 同级的 `./data` 文件夹（首次 `up -d` 会自动创建），里面是数据库、上传的图片和日志。升级、重建容器都别删；彻底清空重装先 `docker compose down`，再手动删除 `./data` 文件夹（`down -v` 不会删这种绑定目录）。
    >
-   > **多架构镜像归档**：`docker load -i` 需要 Docker 24+（启用 containerd 镜像存储，Docker Desktop 默认已开启）才能同时载入 amd64 与 arm64；较旧的 Docker 引擎只会导入一个架构，请直接用 Docker Hub 上的多架构镜像（`docker pull techfunways/medcare:v0.7.0`）或使用对应架构的安装包。
+   > **多架构镜像归档**：`docker load -i` 需要 Docker 24+（启用 containerd 镜像存储，Docker Desktop 默认已开启）才能同时载入 amd64 与 arm64；较旧的 Docker 引擎只会导入一个架构，请直接用 Docker Hub 上的多架构镜像（`docker pull techfunways/medcare:v0.8.0`）或使用对应架构的安装包。
    >
    > **从旧命名卷迁移**：v0.7.0 之前默认用命名卷 `medcare-data`（实际名称通常带项目前缀，例如 `medcare_medcare-data`），新版 compose 用 `./data` 绑定，不会自动读取旧卷。要保留旧数据：先停掉旧容器，执行 `docker volume ls | grep medcare` 找到旧卷名，再把旧卷内容复制到 `./data`，例如：
    >
@@ -474,6 +474,16 @@ medcare -data-dir <该实例的数据目录> -reset-admin-password [-admin-passw
 - 不加 `-admin-password`：随机生成一个强密码并**打印在终端**，照着复制即可；
 - 加 `-admin-password '新密码'`：直接指定（至少 6 位）；
 - 只重置**第一个管理员账号**的密码，并让该账号已签发的登录令牌全部失效；其它数据一律不动。
+
+### 本机日常实例（`~/develop/apps/medcare`）
+
+```sh
+cd ~/develop/apps/medcare
+./stop.sh
+./bin/medcare -data-dir ./data -reset-admin-password
+# 指定密码就加：-admin-password '你的新密码'
+./start.sh
+```
 
 ### 飞牛 NAS（fpk 安装）
 

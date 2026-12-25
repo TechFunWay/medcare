@@ -21,7 +21,7 @@
     <div class="card" style="margin-top:12px"><div class="tiny muted" style="line-height:1.7">钉钉/飞书请使用群自定义机器人 Webhook；QQ 不在本应用范围内。密钥加密保存，接口不会回显。</div></div>
 
     <Teleport to="body">
-      <div v-if="show" class="sheet-backdrop" @click.self="show=false">
+      <div v-if="show" class="sheet-backdrop">
         <section class="sheet"><div class="sheet-grab" /><div class="sheet-head"><h2>{{ editingId ? '编辑通知渠道' : '添加通知渠道' }}</h2><button class="icon-btn" @click="show=false"><AppIcon name="close" /></button></div>
           <form class="sheet-body" @submit.prevent="save">
             <div class="field"><label>渠道类型</label>

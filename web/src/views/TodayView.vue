@@ -187,7 +187,7 @@
 
     <Teleport to="body">
       <!-- 批量补记：把过去某天没点「完成」的用药一次补齐，省得一条条点、条条刷新 -->
-      <div v-if="backfillOpen" class="sheet-backdrop" @click.self="backfillOpen = false">
+      <div v-if="backfillOpen" class="sheet-backdrop">
         <section class="sheet" role="dialog" aria-modal="true">
           <div class="sheet-grab" />
           <div class="sheet-head">
@@ -233,7 +233,7 @@
         </section>
       </div>
 
-      <div v-if="actionEvent" class="sheet-backdrop" @click.self="actionEvent = null">
+      <div v-if="actionEvent" class="sheet-backdrop">
         <section class="sheet" role="dialog" aria-modal="true">
           <div class="sheet-grab" />
           <div class="sheet-head"><div><div class="eyebrow">{{ actionEvent.local_time }}</div><h2>{{ actionEvent.medicine_name }}</h2></div><button class="icon-btn" aria-label="关闭" @click="actionEvent = null"><AppIcon name="close" /></button></div>
@@ -256,7 +256,7 @@
         </section>
       </div>
 
-      <div v-if="adjustEvent" class="sheet-backdrop" @click.self="adjustEvent = null">
+      <div v-if="adjustEvent" class="sheet-backdrop">
         <section class="sheet" role="dialog" aria-modal="true">
           <div class="sheet-grab" />
           <div class="sheet-head"><div><div class="eyebrow">调整</div><h2>记录一次调整</h2></div><button class="icon-btn" aria-label="关闭" @click="adjustEvent = null"><AppIcon name="close" /></button></div>
@@ -275,6 +275,29 @@
         </section>
       </div>
       <!-- 剂量更正历史出库：改了「从今往后」的剂量数量时弹同一个组件（REQ-MEDCARE-20261212-001）--> 
+      <!-- 今日列表里的「入库」：在本页弹层填完直接入库，不跳到库存页。
+           跳页会把这天的筛选和滚动位置一起丢掉，回来还得重新找这条药；
+           原地保存 + 局部刷新（load 保持滚动位置）更顺手。 -->
+      <div v-if="stockInEvent" class="sheet-backdrop">
+        <section class="sheet" role="dialog" aria-modal="true">
+          <div class="sheet-grab" />
+          <div class="sheet-head">
+            <div><div class="eyebrow">{{ stockInEvent.medicine_name || '药品入库' }}</div><h2>入库</h2></div>
+            <button class="icon-btn" aria-label="关闭" @click="closeStockIn"><AppIcon name="close" /></button>
+          </div>
+          <form class="sheet-body" @submit.prevent="submitStockIn">
+            <p class="tiny muted" style="margin:-2px 0 10px">
+              {{ stockInEvent.medicine_name }} 当前库存 {{ stockInStockText }}。保存后回到今日列表，不用换页。
+            </p>
+            <StockInFields :model-value="stockInForm" :unit="stockInUnit" @update:model-value="(v) => Object.assign(stockInForm, v)" />
+            <div class="sheet-foot">
+              <button type="button" class="btn btn-outline btn-block" :disabled="stockInSaving" @click="closeStockIn">取消</button>
+              <button class="btn btn-primary btn-block" :disabled="stockInSaving">{{ stockInSaving ? '入库中…' : '确认入库' }}</button>
+            </div>
+          </form>
+        </section>
+      </div>
+
       <DoseCorrectionDialog
         :open="doseFixOpen"
         :preview="doseFixPreview"
@@ -296,7 +319,9 @@ import AppIcon from '../components/AppIcon.vue'
 import DateField from '../components/DateField.vue'
 import DoseCorrectionDialog from '../components/DoseCorrectionDialog.vue'
 import MedicineNameLink from '../components/MedicineNameLink.vue'
+import StockInFields from '../components/StockInFields.vue'
 import { eventApi, medicineApi, planApi, type Dashboard, type DoseEvent, type DoseFixRecord, type Medicine } from '../api/medcare'
+import { emptyStockInDraft, stockInQuantity, type StockInDraft } from '../utils/stock'
 import { DOSE_FIX_PREVIEW_FAILED_TOAST, DOSE_FIX_REASON_TEXT, doseFixDoneToast, formatStockWithDebt, isDoseCorrected, useDoseFixFlow } from '../utils/doseFix'
 import { useBookStore } from '../stores/book'
 import { addDays, formatDateTime, localDate, weekdayLong, weekdayShort } from '../utils/date'
@@ -575,9 +600,51 @@ function stockText(ev: DoseEvent): string {
   if (n < 0) return '库存' + formatStockWithDebt(n, ev.stock_unit)
   return '库存 ' + formatStock(n) + ' ' + ev.stock_unit
 }
+// ---------- 今日页原地入库 ----------
+// 以前点「入库」是 router.push 跳到库存页，填完再回来：这天的日期选择、
+// 状态/分类筛选和滚动位置全丢了，急着补库存的人每次都得重新翻回那条药。
+// 现在把库存页同一套入库表单（StockInFields + 同一份草稿默认值）搬到今日页
+// 弹层里：保存成功只重拉今日数据，人不离开这一屏。
+const stockInEvent = ref<DoseEvent | null>(null)
+const stockInSaving = ref(false)
+const stockInForm = reactive<StockInDraft>(emptyStockInDraft())
+const stockInUnit = computed(() => stockInEvent.value?.stock_unit || '')
+// 弹层里先报当前库存，让人知道该补多少；欠药（负库存）读成「欠 X」，不写裸负号。
+const stockInStockText = computed(() => {
+  const ev = stockInEvent.value
+  if (!ev || ev.medicine_missing || !ev.stock_unit) return '未知'
+  const n = Number(ev.stock_quantity || 0)
+  if (n < 0) return formatStockWithDebt(n, ev.stock_unit)
+  return formatStock(n) + ' ' + ev.stock_unit
+})
 function openStockIn(ev: DoseEvent) {
   if (!ev.medicine_id || ev.medicine_missing) return
-  router.push({ name: 'Stock', query: { medicine_id: ev.medicine_id, action: 'in' } })
+  Object.assign(stockInForm, emptyStockInDraft())
+  stockInEvent.value = ev
+}
+function closeStockIn() {
+  if (!stockInSaving.value) stockInEvent.value = null
+}
+async function submitStockIn() {
+  const ev = stockInEvent.value
+  if (!ev?.medicine_id || !book.currentId || stockInSaving.value) return
+  const qty = stockInQuantity(stockInForm)
+  if (!(qty > 0)) { ui.showToast('请填写入库数量，或填包装数与每包装含量', 'error'); return }
+  stockInSaving.value = true
+  try {
+    await medicineApi.stockIn(book.currentId, ev.medicine_id, { ...stockInForm, quantity: qty })
+    const unit = ev.stock_unit || ''
+    ui.showToast(`已入库 ${qty}${unit ? ' ' + unit : ''}`)
+    stockInEvent.value = null
+    Object.assign(stockInForm, emptyStockInDraft())
+    // 局部刷新：keepScroll 默认为真，列表不重建、滚动位置不动，
+    // 只有这条药的库存数字和下面的库存提醒会变。
+    await load()
+  } catch (e: any) {
+    ui.showToast(e?.response?.data?.message || '入库失败', 'error')
+  } finally {
+    stockInSaving.value = false
+  }
 }
 function statusClass(ev: DoseEvent) {
   const s = eventStatus(ev)

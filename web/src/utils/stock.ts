@@ -109,3 +109,24 @@ export function emptyStockOutDraft(): StockOutDraft { return { quantity: 0, chan
 
 export interface StocktakeDraft { target_quantity: number; reason: string }
 export function emptyStocktakeDraft(current = 0): StocktakeDraft { return { target_quantity: current, reason: '' } }
+
+// 计划用量与够用天数：库存页徽标、药品列表、详情页共用一份口径，避免各页文案漂移。
+export function formatUse(value?: number): string {
+  const n = Number(value || 0)
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100)
+}
+export function supplyLabel(m: { supply_days?: number | null }): string {
+  if (m.supply_days === undefined || m.supply_days === null) return '暂无用量计划'
+  const days = Number(m.supply_days)
+  if (days <= 0) return '约够 0 天'
+  if (days < 1) return '不足 1 天'
+  return '约够 ' + (Math.round(days * 10) / 10) + ' 天'
+}
+export function supplyTitle(m: { supply_days?: number | null; daily_use?: number; seven_day_use?: number; unit: string }): string {
+  if (m.supply_days === undefined || m.supply_days === null) return '暂无进行中的用药计划'
+  return '按用药计划估算：日均 ' + formatUse(m.daily_use) + ' ' + m.unit + '，7 天需用 ' + formatUse(m.seven_day_use) + ' ' + m.unit
+}
+// 够用天数是否告急（<7 天）；无计划不算告急。
+export function supplyIsLow(m: { supply_days?: number | null }): boolean {
+  return m.supply_days !== undefined && m.supply_days !== null && Number(m.supply_days) < 7
+}

@@ -68,7 +68,7 @@
 
     <!-- 上传 -->
     <Teleport to="body">
-      <div v-if="showUpload" class="sheet-backdrop" @click.self="closeUpload">
+      <div v-if="showUpload" class="sheet-backdrop">
         <section class="sheet" role="dialog" aria-modal="true" aria-label="上传图片">
           <div class="sheet-grab" />
           <div class="sheet-head"><div><div class="eyebrow">图片</div><h2>上传图片</h2></div><button class="icon-btn" aria-label="关闭" @click="closeUpload"><AppIcon name="close" /></button></div>
@@ -97,7 +97,7 @@
 
     <!-- 预览 / 编辑 -->
     <Teleport to="body">
-      <div v-if="active" class="sheet-backdrop" @click.self="closeImage">
+      <div v-if="active" class="sheet-backdrop">
         <section class="sheet" role="dialog" aria-modal="true" aria-label="图片详情">
           <div class="sheet-grab" />
           <div class="sheet-head"><div><div class="eyebrow">{{ categoryLabel(active.category) }}</div><h2>{{ active.title }}</h2></div><button class="icon-btn" aria-label="关闭" @click="closeImage"><AppIcon name="close" /></button></div>
@@ -135,7 +135,7 @@
 
     <!-- 全屏预览 -->
     <Teleport to="body">
-      <div v-if="fullscreen && active" class="fullscreen-viewer" @click.self="fullscreen = false">
+      <div v-if="fullscreen && active" class="fullscreen-viewer">
         <div class="fullscreen-top">
           <div class="fullscreen-title"><b>{{ active.title }}</b><span>{{ activeIndex + 1 }} / {{ viewerItems.length }}</span></div>
           <button class="fullscreen-close" aria-label="退出全屏" @click="fullscreen = false"><AppIcon name="close" :size="22" /></button>

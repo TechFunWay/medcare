@@ -1,12 +1,12 @@
 # ============================================================
-# 用药管理（medcare）Docker 部署文件 · 固定版本（docker-compose.v0.7.0.yml）
+# 用药管理（medcare）Docker 部署文件 · 固定版本（docker-compose.v0.8.0.yml）
 # ============================================================
 # 零基础照着做：
 #   1. 先安装 Docker Desktop（Windows / macOS）或 Docker Engine + Compose 插件（Linux），
 #      终端里执行 docker version 能看到版本号即可。
 #   2. 打开终端进入本文件所在目录，执行：
 #        docker compose up -d
-#      首次会自动拉取 techfunways/medcare:v0.7.0 镜像并创建容器，看到 Container techfunway-medcare Started 即成功。
+#      首次会自动拉取 techfunways/medcare:v0.8.0 镜像并创建容器，看到 Container techfunway-medcare Started 即成功。
 #   3. 浏览器打开 http://本机局域网IP:8913 访问用药管理，首次使用按页面提示创建管理员。
 #      本机与 NAS 请用局域网 IP，不要只试 127.0.0.1。
 #   4. 看状态：docker compose ps；看日志：docker compose logs -f medcare；停止：docker compose down。
@@ -33,7 +33,7 @@
 services:
   techfunway-medcare:
     # 服务名称（Compose 内部使用）；改了之后 docker compose logs 等命令里的名字也要跟着改。
-    image: techfunways/medcare:v0.7.0 # 固定版本镜像；升级时改用新版 compose 文件，不要手动改成别的 tag。
+    image: techfunways/medcare:v0.8.0 # 固定版本镜像；升级时改用新版 compose 文件，不要手动改成别的 tag。
     # 容器名，方便 docker logs / docker restart 直接用；同一台机器不能有两个同名容器。
     container_name: techfunway-medcare
     # 端口映射：左边是宿主机端口（浏览器访问用），右边是容器内应用端口。

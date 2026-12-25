@@ -68,7 +68,7 @@
     </div>
 
     <Teleport to="body">
-      <div v-if="previewImg" class="sheet-backdrop" @click.self="closePreview">
+      <div v-if="previewImg" class="sheet-backdrop">
         <section class="sheet photo-sheet" role="dialog" :aria-label="previewImg.title">
           <div class="sheet-grab" />
           <div class="sheet-head"><div><div class="eyebrow">{{ purposeOf(previewImg) }}</div><h2>{{ previewImg.title }}</h2></div><button class="icon-btn" aria-label="关闭" @click="closePreview"><AppIcon name="close" /></button></div>

@@ -159,6 +159,7 @@ func setupAuthRoutes(api *gin.RouterGroup, db *gorm.DB) {
     book.POST("/medicines/:id/transfer", requirePermission(db, PermMedicineEdit), handleTransferMedicine(db))
     book.DELETE("/medicines/:id", requirePermission(db, PermMedicineDelete), handleArchiveMedicine(db, true))
     // 药品启用 / 停用：停用后不提示库存和计划（数据保留）。
+    book.POST("/medicines/batch-disabled", requirePermission(db, PermMedicineEdit), handleBatchSetMedicinesDisabled(db))
     book.POST("/medicines/:id/disable", requirePermission(db, PermMedicineEdit), handleSetMedicineDisabled(db, true))
     book.POST("/medicines/:id/enable", requirePermission(db, PermMedicineEdit), handleSetMedicineDisabled(db, false))
 

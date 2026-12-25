@@ -21,7 +21,7 @@
       </article>
     </div>
     <Teleport to="body">
-      <div v-if="show" class="sheet-backdrop" @click.self="show=false">
+      <div v-if="show" class="sheet-backdrop">
         <section class="sheet"><div class="sheet-grab" /><div class="sheet-head"><h2>{{ editingId ? '编辑地点' : '添加地点' }}</h2><button class="icon-btn" @click="show=false"><AppIcon name="close" /></button></div>
           <form class="sheet-body" @submit.prevent="save">
             <div class="field"><label>名称</label><input v-model="form.name" class="input" required placeholder="例如：社区诊所" /></div>

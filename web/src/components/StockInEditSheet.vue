@@ -1,5 +1,5 @@
 <template>
-  <div v-if="open" class="sheet-backdrop" @click.self="close">
+  <div v-if="open" class="sheet-backdrop">
     <section class="sheet" role="dialog" aria-modal="true">
       <div class="sheet-grab" />
       <div class="sheet-head"><h2>修改入库记录</h2><button class="icon-btn" aria-label="关闭" @click="close"><AppIcon name="close" /></button></div>
@@ -16,14 +16,8 @@
           </p>
           <p v-else-if="batch?.medicine_name" class="tiny muted" style="margin:4px 0 0">当前归属：{{ batch.medicine_name }}</p>
         </div>
-        <div class="field"><label>入库数量（{{ unit || '单位' }}）</label><input v-model.number="form.quantity" type="number" min="0" step="0.01" class="input" /></div>
-        <div class="field"><label>入库来源</label><SheetSelect v-model="form.channel" :options="channelOptions" placeholder="选择来源" /></div>
-        <div class="field-row">
-          <div class="field"><label>批号</label><input v-model="form.batch_no" class="input" placeholder="可空" /></div>
-          <div class="field"><label>有效期</label><DateField v-model="form.expiry_date" placeholder="选择日期" clearable /></div>
-        </div>
-        <div class="field"><label>供应商</label><input v-model="form.supplier" class="input" placeholder="可空" /></div>
-        <div class="field"><label>备注</label><input v-model="form.note" class="input" placeholder="可空" /></div>
+        <!-- 与入库表单共用 StockInFields：来源、包装数/每包装含量自动算数量、数量、批号/有效期、供应商、备注，顺序一致 -->
+        <StockInFields :model-value="form" :unit="unit" @update:model-value="(v) => Object.assign(form, v)" />
         <div class="sheet-foot">
           <button type="button" class="btn btn-outline btn-block" @click="close">取消</button>
           <button class="btn btn-primary btn-block" :disabled="saving">{{ saving ? '保存中…' : '保存修改' }}</button>
@@ -36,12 +30,11 @@
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
+import StockInFields from './StockInFields.vue'
 import MedicinePicker from './MedicinePicker.vue'
 import type { Medicine } from '../api/medcare'
-import SheetSelect from './SheetSelect.vue'
-import DateField from './DateField.vue'
 import { medicineApi } from '../api/medcare'
-import { STOCK_CHANNEL_OPTIONS } from '../utils/stock'
+import type { StockInDraft } from '../utils/stock'
 import { useBookStore } from '../stores/book'
 import { useUIStore } from '../stores/ui'
 
@@ -49,15 +42,18 @@ const props = defineProps<{ open: boolean; batch: any; unit?: string; medicines:
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved'): void }>()
 const book = useBookStore()
 const ui = useUIStore()
-const channelOptions = STOCK_CHANNEL_OPTIONS
 const saving = ref(false)
-const form = reactive({ medicine_id: 0, quantity: 0, channel: 'pharmacy', batch_no: '', expiry_date: '', supplier: '', note: '' })
+// 草稿字段与入库表单同一份 StockInDraft；包装数只是录入辅助，提交仍走 quantity
+const form = reactive<{ medicine_id: number } & StockInDraft>({ medicine_id: 0, channel: 'pharmacy', packages: 0, units_per_package: 0, quantity: 0, batch_no: '', expiry_date: '', supplier: '', note: '' })
 const editUntil = ref('')
 
 watch(() => props.batch, (b) => {
   if (!b) return
   form.medicine_id = Number(b.medicine_id || 0)
   form.quantity = Number(b.quantity_initial || 0)
+  // 批次里没有包装信息，包装数只是录入辅助；每次打开都清空，避免上一条的输入残留
+  form.packages = 0
+  form.units_per_package = 0
   form.channel = b.channel || 'pharmacy'
   form.batch_no = b.batch_no || ''
   form.expiry_date = b.expiry_date || ''

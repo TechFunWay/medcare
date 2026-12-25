@@ -102,7 +102,7 @@
 
     <!-- 批量设置入库时间 -->
     <Teleport to="body">
-      <div v-if="showBatchTime" class="batch-sheet" @click.self="showBatchTime = false">
+      <div v-if="showBatchTime" class="batch-sheet">
         <div class="batch-card">
           <h3>批量设置入库时间</h3>
           <p class="tiny muted" style="margin:0 0 10px;line-height:1.6">把本次识别到的 {{ draft?.items.length || 0 }} 条全部设为同一个入库批次时间。</p>

@@ -31,7 +31,7 @@
     </div>
 
     <Teleport to="body">
-      <div v-if="showCreate" class="sheet-backdrop" @click.self="showCreate = false">
+      <div v-if="showCreate" class="sheet-backdrop">
         <section class="sheet" role="dialog" aria-modal="true">
           <div class="sheet-grab" />
           <div class="sheet-head"><h2>新建用药本</h2><button class="icon-btn" aria-label="关闭" @click="showCreate=false"><AppIcon name="close" /></button></div>
@@ -55,7 +55,7 @@
         </section>
       </div>
 
-      <div v-if="manageId" class="sheet-backdrop" @click.self="closeManage">
+      <div v-if="manageId" class="sheet-backdrop">
         <section class="sheet" role="dialog" aria-modal="true">
           <div class="sheet-grab" />
           <div class="sheet-head"><div><div class="eyebrow">管理</div><h2>{{ managed?.name }}</h2></div><button class="icon-btn" aria-label="关闭" @click="closeManage"><AppIcon name="close" /></button></div>

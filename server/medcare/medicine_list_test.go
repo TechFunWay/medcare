@@ -162,7 +162,8 @@ func TestMedicineListDerivedFieldsUnchanged(t *testing.T) {
             t.Fatalf("create batch: %v", err)
         }
     }
-    // 给「正常药」挂两条在用计划与一条已结束计划，验证只数在用。
+    // 给「正常药」挂进行中 / 已暂停 / 已结束各一条。
+    // 2026-12-24 口径：列表「N 个计划」只算计划中的（active 且未到期），暂停与完成都不计入。
     var normal Medicine
     if err := db.Where("name = ?", "正常药").First(&normal).Error; err != nil {
         t.Fatalf("read medicine: %v", err)
@@ -198,8 +199,8 @@ func TestMedicineListDerivedFieldsUnchanged(t *testing.T) {
             t.Fatalf("%s 操作人姓名丢失: %q / %q", tc.name, got.CreatedByName, got.UpdatedByName)
         }
     }
-    if got := byName["正常药"]; got.ActivePlanCount != 2 {
-        t.Fatalf("在用计划数 = %d, want 2", got.ActivePlanCount)
+    if got := byName["正常药"]; got.ActivePlanCount != 1 {
+        t.Fatalf("在用计划数 = %d, want 1（只算计划中的）", got.ActivePlanCount)
     }
 }
 

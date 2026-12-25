@@ -45,6 +45,31 @@ func batchExpiryStats(db *gorm.DB, bookID uint, medicineIDs []uint, today string
     return nearest, expired, nil
 }
 
+// inUsePlanCounts 数一页药品「计划中」的计划数（药品列表用）：只算进行中（active）且未到期
+//（end_date 为空或不早于今天）的；已完成、已暂停、定义已过结束日期都不计入——
+// 与同一行「每日用量 / 约够 N 天」口径一致（2026-12-24 用户定：列表只显示计划中的，完成的计划不算在内）。
+func inUsePlanCounts(db *gorm.DB, bookID uint, medicineIDs []uint, today string) (map[uint]int64, error) {
+	counts := make(map[uint]int64, len(medicineIDs))
+	if len(medicineIDs) == 0 {
+		return counts, nil
+	}
+	var rows []struct {
+		MedicineID uint  `gorm:"column:medicine_id"`
+		Total      int64 `gorm:"column:total"`
+	}
+	err := db.Model(&Plan{}).
+		Select("medicine_id, COUNT(*) AS total").
+		Where("book_id = ? AND medicine_id IN ? AND status = ? AND (end_date = '' OR end_date >= ?)", bookID, medicineIDs, PlanActive, today).
+		Group("medicine_id").Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		counts[r.MedicineID] = r.Total
+	}
+	return counts, nil
+}
+
 // activePlanCounts 一次数出一页药品各自的在用计划数（进行中 + 暂停）。
 func activePlanCounts(db *gorm.DB, bookID uint, medicineIDs []uint) (map[uint]int64, error) {
     counts := make(map[uint]int64, len(medicineIDs))
@@ -118,7 +143,7 @@ func loadMedicineAggregates(db *gorm.DB, bookID uint, meds []Medicine, today str
     if err != nil {
         return agg, err
     }
-    plans, err := activePlanCounts(db, bookID, medicineIDs)
+    plans, err := inUsePlanCounts(db, bookID, medicineIDs, today)
     if err != nil {
         return agg, err
     }

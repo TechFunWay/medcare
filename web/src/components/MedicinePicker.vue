@@ -4,7 +4,7 @@
     <AppIcon name="down" :size="16" />
   </button>
   <Teleport to="body">
-    <div v-if="open" class="sheet-backdrop" @click.self="close">
+    <div v-if="open" class="sheet-backdrop">
       <section class="sheet" role="dialog" aria-modal="true" :aria-label="placeholder || '选择药品'">
         <div class="sheet-grab" />
         <div class="sheet-head">

@@ -156,7 +156,7 @@
       </div>
     </div>
     <Teleport to="body">
-      <div v-if="showTransfer" class="sheet-backdrop" @click.self="showTransfer=false">
+      <div v-if="showTransfer" class="sheet-backdrop">
         <section class="sheet"><div class="sheet-grab" /><div class="sheet-head"><h2>转移到其它用药本</h2><button class="icon-btn" @click="showTransfer=false"><AppIcon name="close" /></button></div>
           <div class="sheet-body">
             <p class="small muted" style="line-height:1.7;margin-bottom:10px">会把该用药计划及它的用药记录一起转到目标用药本；目标本需要已有该药品。</p>
@@ -168,7 +168,7 @@
     </Teleport>
     <!-- 历史计划补出库：保存后发现「已到点但没有出库记录」的提醒弹窗 -->
     <Teleport to="body">
-      <div v-if="stockBackfill" class="sheet-backdrop" @click.self="skipStockBackfill">
+      <div v-if="stockBackfill" class="sheet-backdrop">
         <section class="sheet" role="dialog" aria-modal="true">
           <div class="sheet-grab" />
           <div class="sheet-head"><div><div class="eyebrow">历史计划</div><h2>补出库记录？</h2></div><button type="button" class="icon-btn" aria-label="关闭" @click="skipStockBackfill"><AppIcon name="close" :size="18" /></button></div>

@@ -72,8 +72,8 @@
           <div class="stock-title"><span class="row-index">{{ i + 1 }}</span><MedicineNameLink :medicine-id="m.id" :label="m.name" tab="stock" /><span class="badge" :class="badgeClass(m)">{{ statusLabel(m) }}</span></div>
           <div class="tiny muted stock-meta">
             <span>{{ m.spec || '未填规格' }}</span><span class="dot">·</span>
-            <span class="stock-qty" :class="m.stock_quantity <= 0 ? 'low' : ''">{{ qtyText(m.stock_quantity, m.unit) }}</span>
-            <span class="dot">·</span><span class="supply-days" :class="{ low: m.supply_days !== undefined && Number(m.supply_days) < 7, none: m.supply_days === undefined }" :title="supplyTitle(m)">{{ supplyLabel(m) }}</span>
+            <span class="stock-qty" :class="{ low: !m.disabled && Number(m.stock_quantity) <= 0 }">{{ qtyText(m.stock_quantity, m.unit) }}</span>
+            <template v-if="!m.disabled"><span class="dot">·</span><span class="supply-days" :class="{ low: m.supply_days !== undefined && Number(m.supply_days) < 7, none: m.supply_days === undefined }" :title="supplyTitle(m)">{{ supplyLabel(m) }}</span></template>
             <template v-if="m.nearest_expiry"><span class="dot">·</span><span>最近有效期 {{ m.nearest_expiry }}</span></template>
           </div>
         </div>
@@ -115,7 +115,7 @@
 
     <Teleport to="body">
       <!-- 单个药品的库存明细：什么时间入库、什么时间出库、谁操作的、余量多少 -->
-      <div v-if="detailMed" class="sheet-backdrop" @click.self="closeDetail">
+      <div v-if="detailMed" class="sheet-backdrop">
         <section class="sheet" role="dialog" aria-modal="true">
           <div class="sheet-grab" />
           <div class="sheet-head"><h2>{{ detailMed.name }} · 库存明细</h2><button class="icon-btn" aria-label="关闭" @click="closeDetail"><AppIcon name="close" /></button></div>
@@ -147,7 +147,7 @@
           </div>
         </section>
       </div>
-      <div v-if="action" class="sheet-backdrop" @click.self="closeAction">
+      <div v-if="action" class="sheet-backdrop">
         <section class="sheet" role="dialog" aria-modal="true">
           <div class="sheet-grab" />
           <div class="sheet-head"><h2>{{ actionTitle }}</h2><button class="icon-btn" aria-label="关闭" @click="closeAction"><AppIcon name="close" /></button></div>
@@ -192,7 +192,7 @@ import MedicinePicker from '../components/MedicinePicker.vue'
 import MedicineNameLink from '../components/MedicineNameLink.vue'
 import DateField from '../components/DateField.vue'
 import { medicineApi, stockApi, type Medicine, type StockMovementItem } from '../api/medcare'
-import { STOCK_CHANNEL_OPTIONS, channelLabel, entrySourceLabel, movementBadge, movementTypeLabel, qtyText, remainderText, emptyStockInDraft, stockInQuantity, emptyStockOutDraft, emptyStocktakeDraft, type StockInDraft, type StockOutDraft, type StocktakeDraft } from '../utils/stock'
+import { STOCK_CHANNEL_OPTIONS, channelLabel, entrySourceLabel, movementBadge, movementTypeLabel, qtyText, remainderText, emptyStockInDraft, stockInQuantity, emptyStockOutDraft, emptyStocktakeDraft, formatUse, supplyLabel, supplyTitle, type StockInDraft, type StockOutDraft, type StocktakeDraft } from '../utils/stock'
 import { isDoseCorrected } from '../utils/doseFix'
 import StockInFields from '../components/StockInFields.vue'
 import StockOutFields from '../components/StockOutFields.vue'
@@ -219,6 +219,7 @@ const catFilter = ref('')
 const statusFilter = ref('')
 function pickStatus(v: string) { statusFilter.value = statusFilter.value === v ? '' : v }
 function matchStatus(m: Medicine): boolean {
+  if (statusFilter.value && m.disabled) return false
   switch (statusFilter.value) {
     case 'low':
       return m.stock_status === 'low' || (m.stock_quantity > 0 && m.low_stock_threshold > 0 && m.stock_quantity <= m.low_stock_threshold)
@@ -239,11 +240,13 @@ function pickCategory(v: string) { catFilter.value = catFilter.value === v ? '' 
 
 const stats = computed(() => {
   const list = medicines.value
+  // 停用药品不再提示库存状态：低库存 / 已缺货 / 临期过期都不计入顶部统计。
+  const active = list.filter((m) => !m.disabled)
   return {
     total: list.length,
-    low: list.filter((m) => m.stock_status === 'low' || (m.stock_quantity > 0 && m.low_stock_threshold > 0 && m.stock_quantity <= m.low_stock_threshold)).length,
-    out: list.filter((m) => Number(m.stock_quantity) <= 0).length,
-    expiring: list.filter((m) => m.stock_status === 'expiring' || m.stock_status === 'expired').length,
+    low: active.filter((m) => m.stock_status === 'low' || (m.stock_quantity > 0 && m.low_stock_threshold > 0 && m.stock_quantity <= m.low_stock_threshold)).length,
+    out: active.filter((m) => Number(m.stock_quantity) <= 0).length,
+    expiring: active.filter((m) => m.stock_status === 'expiring' || m.stock_status === 'expired').length,
   }
 })
 const filtered = computed(() => {
@@ -437,22 +440,6 @@ async function loadDetail(reset = true) {
   } catch (e: any) {
     ui.showToast(e?.response?.data?.message || '读取库存明细失败', 'error')
   } finally { detailLoading.value = false }
-}
-
-function formatUse(value?: number): string {
-  const n = Number(value || 0)
-  return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100)
-}
-function supplyLabel(m: Medicine): string {
-  if (m.supply_days === undefined || m.supply_days === null) return '暂无用量计划'
-  const days = Number(m.supply_days)
-  if (days <= 0) return '约够 0 天'
-  if (days < 1) return '不足 1 天'
-  return '约够 ' + (Math.round(days * 10) / 10) + ' 天'
-}
-function supplyTitle(m: Medicine): string {
-  if (m.supply_days === undefined || m.supply_days === null) return '暂无进行中的用药计划'
-  return '按未来7天计划估算：日均 ' + formatUse(m.daily_use) + ' ' + m.unit + '，7天需用 ' + formatUse(m.seven_day_use) + ' ' + m.unit
 }
 
 // 明细行要精确到时分：入库/出库时间点对不上会以为记错了。

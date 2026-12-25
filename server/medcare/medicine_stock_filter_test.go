@@ -57,6 +57,32 @@ func TestStockStatusFilterMatchesStatus(t *testing.T) {
     }
 }
 
+// 停用的药品不再提示库存状态：任何库存状态筛选都不应把它筛出来，但默认列表仍可见。
+func TestStockStatusFilterExcludesDisabled(t *testing.T) {
+    db, _ := setupMedicineListDB(t)
+    today := todayIn(BeijingTimezone)
+    out := seedStatusMedicine(t, db, "停用缺货药", 0, 10, addDays(today, 200))
+    low := seedStatusMedicine(t, db, "停用低库存药", 5, 10, addDays(today, 200))
+    expiring := seedStatusMedicine(t, db, "停用临期药", 50, 10, addDays(today, 10))
+    ok := seedStatusMedicine(t, db, "停用正常药", 50, 10, addDays(today, 200))
+    for _, id := range []uint{out.ID, low.ID, expiring.ID, ok.ID} {
+        if err := db.Model(&Medicine{}).Where("id = ?", id).Update("disabled", true).Error; err != nil {
+            t.Fatalf("disable: %v", err)
+        }
+    }
+
+    items, total := decodeMedicinePage(t, listMedicinesRequest(t, db, "pageSize=100"))
+    if total != 4 || len(items) != 4 {
+        t.Fatalf("默认列表应仍展示停用药品: total=%d len=%d", total, len(items))
+    }
+    for _, status := range []string{"out", "low", "expired", "expiring", "ok"} {
+        items, total := decodeMedicinePage(t, listMedicinesRequest(t, db, "pageSize=100&stock_status="+status))
+        if total != 0 || len(items) != 0 {
+            t.Fatalf("%s 筛选不应包含停用药品: total=%d items=%+v", status, total, items)
+        }
+    }
+}
+
 // 翻页必须不漏不重：原先 expiring / expired 在分页之后过滤，会漏掉后面的条目。
 func TestStockStatusFilterPaginatesWithoutGaps(t *testing.T) {
     db, _ := setupMedicineListDB(t)
